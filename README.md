@@ -76,6 +76,12 @@ python can_analyzer.py
 | ![Multi-Channel Tracer](docs/images/image17.png) | |
 | *Tracer Mode - Multiple Channels with Gateway Indicators* | |
 
+### Linux CAN FD (SocketCAN)
+| |
+|:---:|
+| ![Linux CAN FD with SocketCAN](docs/images/image18.png) |
+| *Linux + SocketCAN: split-screen Monitor with 64-byte CAN FD frames and the FD/BRS columns* |
+
 ### CAN Gateway (Message Routing & Modification)
 | | |
 |:---:|:---:|
