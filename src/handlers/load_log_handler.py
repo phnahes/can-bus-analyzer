@@ -63,6 +63,10 @@ class LoadLogHandler:
             # even when live recording is not active. Large traces are inserted
             # in one batch, otherwise every row costs a QTableWidget event.
             self.parent.recording_mgr.set_recorded_messages(messages)
+            # Monitor mode renders from received_messages; point it at the log
+            # too, so toggling Tracer -> Monitor after a load shows the same
+            # frames (with FD/BRS) instead of an empty table.
+            self.parent.received_messages = list(messages)
             manager = getattr(self.parent, 'receive_table_mgr', None)
             if manager is not None:
                 manager.begin_batch()

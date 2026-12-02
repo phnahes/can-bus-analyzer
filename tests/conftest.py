@@ -134,6 +134,9 @@ class FakeParent:
     def add_message_monitor_mode(self, msg, highlight=True, target_table=None):
         self.displayed.append(("monitor", msg))
 
+    def message_passes_filter(self, msg):
+        return True
+
     def check_and_fire_triggers(self, msg):
         pass
 

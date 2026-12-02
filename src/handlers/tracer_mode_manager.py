@@ -173,7 +173,8 @@ class TracerModeManager:
             data_str = " ".join([f"{b:02X}" for b in msg.data])
             ascii_str = msg.to_ascii()
             
-            # Monitor mode columns: ID, Count, Channel, PID, DLC, Data, Period, ASCII, Comment
+            # Monitor mode columns: ID, Count, Channel, PID, DLC, Data, Period,
+            # ASCII, Comment, FD, BRS
             table_helpers.set_centered_item(self.parent.receive_table, row_idx, 0, str(row_idx + 1))  # ID (sequential)
             table_helpers.set_centered_item(self.parent.receive_table, row_idx, 1, str(count))        # Count
             table_helpers.set_centered_item(self.parent.receive_table, row_idx, 2, source)            # Channel
@@ -183,5 +184,14 @@ class TracerModeManager:
             table_helpers.set_centered_item(self.parent.receive_table, row_idx, 6, period_str)        # Period
             self.parent.receive_table.setItem(row_idx, 7, QTableWidgetItem(ascii_str))                # ASCII
             self.parent.receive_table.setItem(row_idx, 8, QTableWidgetItem(msg.comment))              # Comment
-            
+            # FD/BRS come from the last frame of the ID, like the payload.
+            table_helpers.set_centered_item(
+                self.parent.receive_table, row_idx, 9,
+                "✓" if getattr(msg, 'is_fd', False) else ""
+            )                                                                                         # FD
+            table_helpers.set_centered_item(
+                self.parent.receive_table, row_idx, 10,
+                "✓" if getattr(msg, 'bitrate_switch', False) else ""
+            )                                                                                         # BRS
+
             row_idx += 1

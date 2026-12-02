@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CAN FD controls per bus** in Settings (FD + data bitrate 1/4/5/8 Mbit/s), honored by the candle and SocketCAN backends
 - **FD/BRS columns** in Monitor and Tracer, so FD frames are identifiable even when the payload is ≤ 8 bytes or BRS is off (DLC alone was not enough)
 - **`tools/general/stress_candle.py`**: loopback stress tool for gs_usb adapters (classical/FD, BRS, 64-byte payloads, configurable bitrates) with lost/corrupted/throughput reporting
-- **Loaded traces fill the playback buffer** even when live recording is not active, and large logs are inserted in one batch; *Load Tracer Log* now enables Play without requiring a prior recording session
+- **Loaded traces fill the playback buffer** even when live recording is not active, and large logs are inserted in one batch; *Load Tracer Log* now enables Play without requiring a prior recording session and also feeds Monitor mode, so switching views after a load shows the same frames instead of an empty table
 
 ### Changed
 - JSON receive logs are written with **one message per line** (the file is still a single valid JSON document); fully-indented logs saved by older versions continue to load unchanged
@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Stale listen-only link on bring-up**: the kernel keeps `ctrlmode` across bitrate changes, so a link left in listen-only kept discarding TX even when the config asked for normal mode. Bring-up now appends `listen-only off` in that case, and the suggested command/dialog carries the same flag
 - **CAN FD bring-up on SocketCAN**: a link already up as Classical CAN is now upgraded to FD when *Bring interface up on connect* is enabled; without it the setup dialog offers the `dbitrate … fd on` command. Previously the check failed before any reconfiguration was attempted
 - **RX → transmit copy keeps FD/BRS**: adding a received frame to the transmit list now reads the FD and BRS columns instead of guessing from the DLC, so an 8-byte FD frame (or BRS on a short payload) is copied correctly and the FD payload is padded to a legal length
+- **Monitor mode keeps the FD/BRS ticks after a repopulation** (Tracer → Monitor switch, filter reload or split-screen restore): the rebuilt rows only filled the first nine columns, so FD frames lost their ✓ marks. The rows now carry the flags of the last frame of each ID, like the payload and period
 
 ---
 
