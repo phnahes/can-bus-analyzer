@@ -369,6 +369,53 @@ def test_stale_link_listen_only_is_cleared_with_bring_up(monkeypatch, linux):
     assert instance.link_listen_only is False
 
 
+def test_fd_link_with_fd_setting_off_still_opens_fd(monkeypatch, linux, capsys):
+    """An FD link must not silently lose FD frames just because the box is off."""
+    _patch_link(
+        monkeypatch,
+        CanLink(name="can2", up=True, bitrate=500000, fd=True, dbitrate=5000000),
+    )
+    instance = make_instance(channel="can2", fd=False)
+
+    instance._prepare_socketcan()
+
+    assert instance.link_fd is True
+    assert instance._bus_kwargs("socketcan")["fd"] is True
+    assert "CAN FD" in capsys.readouterr().out
+
+
+def test_classical_link_keeps_the_socket_classical(monkeypatch, linux):
+    _patch_link(monkeypatch, CanLink(name="can2", up=True, bitrate=500000))
+    instance = make_instance(channel="can2", fd=False)
+
+    instance._prepare_socketcan()
+
+    assert instance.link_fd is False
+    assert "fd" not in instance._bus_kwargs("socketcan")
+
+
+def test_connect_opens_the_socket_in_fd_when_the_link_is_fd(monkeypatch, linux):
+    _patch_link(
+        monkeypatch,
+        CanLink(name="can2", up=True, bitrate=500000, fd=True, dbitrate=5000000),
+    )
+    created = {}
+
+    def fake_bus_factory(**kwargs):
+        created.update(kwargs)
+        return FakeBus()
+
+    monkeypatch.setattr(cbm.can.interface, "Bus", fake_bus_factory)
+
+    instance = make_instance(channel="can2", fd=False)
+    assert instance.connect() is True
+
+    try:
+        assert created["fd"] is True
+    finally:
+        instance.disconnect()
+
+
 def test_listen_only_mismatch_warns_but_connects(monkeypatch, linux, capsys):
     _patch_link(monkeypatch, CanLink(name="can2", up=True, bitrate=500000, listen_only=False))
     instance = make_instance(channel="can2", listen_only=True)

@@ -10,11 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **gs_usb / candleLight backend** (`candle`, via `python-can-candle`): adapters running candleLight, CANnectivity or CANable 2.x firmware are now usable without a kernel driver on macOS/Windows. *Scan Devices* lists every channel as `<serial>:<index>`, and the bus is opened with the selected bitrate, listen-only flag and optional CAN FD data bitrate
+- **gs_usb / candleLight backend** (`candle`, via `python-can-candle`): adapters running candleLight, CANnectivity or CANable 2.x firmware are now usable without a kernel driver on macOS (Windows is not packaged yet). *Scan Devices* lists every channel as `<serial>:<index>`, and the bus is opened with the selected bitrate, listen-only flag and optional CAN FD data bitrate
 - **CAN FD transmit**: FD checkbox, 64-byte hex payload field and BRS option in the transmit panel; FD flag and BRS survive add/edit, the transmit list save/load round-trip, playback and gateway forwarding. Payloads are padded to legal CAN FD lengths
 - **CAN FD frames in the message model** (`is_fd`, `bitrate_switch`), preserved in JSON and CSV logs and restored when loading (legacy files default to Classical CAN)
 - **Multi-channel gs_usb sessions**: both channels of a dual adapter can be connected at once (e.g. CAN1/CAN2 or a gateway between them). One CandleBus is opened per USB device and incoming frames are dispatched per channel; TX echoes are filtered so they are not displayed or forwarded as RX
-- **CAN FD controls per bus** in Settings (FD + data bitrate 1/4/5/8 Mbit/s), honored by the candle and SocketCAN backends
+- **CAN FD controls per bus** in Settings (FD + driver-aware data bitrate presets), honored by the candle and SocketCAN backends
 - **FD/BRS columns** in Monitor and Tracer, so FD frames are identifiable even when the payload is ≤ 8 bytes or BRS is off (DLC alone was not enough)
 - **`tools/general/stress_candle.py`**: loopback stress tool for gs_usb adapters (classical/FD, BRS, 64-byte payloads, configurable bitrates) with lost/corrupted/throughput reporting
 - **Loaded traces fill the playback buffer** even when live recording is not active, and large logs are inserted in one batch; *Load Tracer Log* now enables Play without requiring a prior recording session and also feeds Monitor mode, so switching views after a load shows the same frames instead of an empty table
@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - JSON receive logs are written with **one message per line** (the file is still a single valid JSON document); fully-indented logs saved by older versions continue to load unchanged
 - **Backward compatible logs**: JSON without `is_fd`/`bitrate_switch`, CSV without the FD/BRS columns, and transmit lists without those fields load as Classical CAN instead of failing
+- **SocketCAN follows the kernel link**: when the interface is already configured for CAN FD but the bus is not ticked as CAN FD, the socket is opened in FD mode (with a notice) instead of silently dropping every FD frame the kernel delivers. Ticking CAN FD on a classical link upgrades it on bring-up (or offers the `ip link ... dbitrate ... fd on` command when bring-up is off)
+- *Scan Devices* no longer offers gs_usb/libusb channels on Linux, where the `gs_usb` kernel driver already exposes them as `canN` and libusb cannot open the claimed device
 - Settings no longer drop `fd`, `dbitrate` or a manually chosen interface when saving the CAN bus list
 - Settings shows the detected driver per bus (SocketCAN, SLCAN or gs_usb/candle) and disables the fields that do not apply: COM Baudrate/RTS HS outside SLCAN, link bring-up outside SocketCAN, and CAN FD on SLCAN
 - With **CAN FD** ticked, the classic bitrate field is labelled **Nominal bitrate** (it is the arbitration rate); the label returns to **Baudrate** for classical CAN
@@ -31,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - FD payloads longer than 8 bytes are sent as FD frames instead of failing or being truncated
 - Incoming frames longer than 8 bytes are forwarded by the gateway as FD frames
+- Loading a transmit list made only of classical CAN messages raised `UnboundLocalError`; in mixed lists every classical row inherited the previous FD row's DLC. Classical rows now keep their saved DLC and only FD rows derive it from the payload
 - Diff highlighting no longer wraps bold (changed) bytes into a second line and spills into the next row; the Data column is painted on one line and elided, with the full payload in the tooltip
 - **vcan support on Linux**: interface discovery no longer runs `ip link show type can` (which hides vcan links), and bringing a vcan link up uses a plain `ip link set dev vcanN up` instead of the invalid `type can bitrate …` form
 - **SocketCAN control modes**: `ctrlmode` values are compared case-insensitively, so real iproute2 output (`LISTEN-ONLY`, `FD`) is detected instead of silently reported as disabled

@@ -225,3 +225,45 @@ def test_switching_to_candle_drops_two_mbit_selection(qapp):
 
     widget.channel_input.setCurrentText("can0")
     assert "2 Mbit/s" in _dbitrates(widget)
+
+
+def _scan_items(dialog):
+    channel_input = dialog.can_bus_widgets[0].channel_input
+    dialog._scan_device_for_bus(channel_input)
+    return [channel_input.itemText(i) for i in range(channel_input.count())]
+
+
+def test_scan_lists_can_interfaces_and_hides_candle_on_linux(qapp, monkeypatch):
+    from src import can_interface_setup as cis
+    from src.candle_backend import CandleChannel
+
+    monkeypatch.setattr(cis, "sys_is_linux", lambda: True)
+    monkeypatch.setattr(
+        cis, "list_can_interfaces",
+        lambda: [cis.CanLink(name="can0", up=True, bitrate=500000)],
+    )
+    monkeypatch.setattr(
+        "src.dialogs.settings_dialog.list_candle_channels",
+        lambda: [CandleChannel(channel="ABC:0", serial="ABC", index=0)],
+    )
+
+    items = _scan_items(SettingsDialog(parent=None, config=CONFIG, usb_monitor=None))
+
+    assert "can0" in items
+    # libusb cannot open an adapter the gs_usb driver already claimed.
+    assert "ABC:0" not in items
+
+
+def test_scan_offers_candle_channels_off_linux(qapp, monkeypatch):
+    from src import can_interface_setup as cis
+    from src.candle_backend import CandleChannel
+
+    monkeypatch.setattr(cis, "sys_is_linux", lambda: False)
+    monkeypatch.setattr(
+        "src.dialogs.settings_dialog.list_candle_channels",
+        lambda: [CandleChannel(channel="ABC:0", serial="ABC", index=0)],
+    )
+
+    items = _scan_items(SettingsDialog(parent=None, config=CONFIG, usb_monitor=None))
+
+    assert "ABC:0" in items

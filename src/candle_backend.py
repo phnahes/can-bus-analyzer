@@ -3,9 +3,10 @@ gs_usb / candleLight discovery.
 
 Adapters running candleLight, CANnectivity or CANable 2.x firmware speak the
 ``gs_usb`` protocol.  On Linux the kernel driver exposes them as SocketCAN
-interfaces; on macOS and Windows there is no such driver, so the application
-talks to them directly through python-can's ``candle`` backend
-(``python-can-candle``), which also supports CAN FD and multi-channel devices.
+interfaces; on macOS there is no such driver (and Windows is not packaged yet),
+so the application talks to them directly through python-can's ``candle``
+backend (``python-can-candle``), which also supports CAN FD and multi-channel
+devices.
 
 Everything here is optional: when ``python-can-candle`` is not installed (or
 no adapter is plugged in) the helpers return empty results and the rest of the

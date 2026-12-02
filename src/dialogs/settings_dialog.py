@@ -583,9 +583,11 @@ class SettingsDialog(QDialog):
         try:
             from ..can_interface_setup import list_can_interfaces, sys_is_linux
 
-            links = list_can_interfaces() if sys_is_linux() else []
+            on_linux = sys_is_linux()
+            links = list_can_interfaces() if on_linux else []
         except Exception as e:
             print(f"Could not list CAN interfaces: {e}")
+            on_linux = False
             links = []
 
         if links:
@@ -601,7 +603,9 @@ class SettingsDialog(QDialog):
 
         if not self.usb_monitor:
             # No serial monitor: still offer gs_usb channels discovered here.
-            candle_channels = list_candle_channels()
+            # On Linux the kernel driver exposes them as canN (listed above),
+            # and libusb cannot open a claimed device.
+            candle_channels = [] if on_linux else list_candle_channels()
             if candle_channels:
                 existing = {channel_input.itemText(i) for i in range(channel_input.count())}
                 for channel in candle_channels:

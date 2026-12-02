@@ -388,8 +388,13 @@ class TransmitTableManager:
             data_str = item.get('data', '').replace(' ', '')
             is_fd = bool(item.get('is_fd', item.get('fd', False)))
             is_brs = bool(item.get('bitrate_switch', item.get('brs', False))) and is_fd
-            if is_fd:
-                dlc = len(data_str.replace(' ', '')) // 2
+
+            # Classical rows keep the saved DLC; FD length follows the payload.
+            # (Without this default, classical rows loaded after an FD one
+            # inherited its DLC, and a classical-only list raised NameError.)
+            dlc = item.get('dlc', 8)
+            if is_fd and data_str:
+                dlc = len(data_str) // 2
 
             table.setItem(row, 0, QTableWidgetItem(item.get('id', '000')))
             table.setItem(row, 1, QTableWidgetItem(str(dlc)))

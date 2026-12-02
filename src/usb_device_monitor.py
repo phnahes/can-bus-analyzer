@@ -104,7 +104,21 @@ class USBDeviceMonitor:
         return devices
 
     def get_candle_devices(self) -> List[USBDeviceInfo]:
-        """List gs_usb channels as selectable devices (macOS/Windows/Linux)."""
+        """List gs_usb channels as selectable devices (macOS/Windows).
+
+        On Linux the ``gs_usb`` kernel driver owns the adapter and exposes it
+        as a SocketCAN interface. libusb cannot open a device the kernel has
+        claimed, so listing candle channels there would only offer connections
+        that always fail with ``Cannot open device``; the canN entry is the way
+        in.
+        """
+        if sys.platform.startswith("linux"):
+            self.logger.debug(
+                "Skipping gs_usb/candle channels on Linux: the gs_usb driver "
+                "exposes them as SocketCAN interfaces"
+            )
+            return []
+
         devices: List[USBDeviceInfo] = []
         for channel in list_candle_channels():
             devices.append(

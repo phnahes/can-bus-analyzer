@@ -378,7 +378,7 @@ can-bus-analyzer/
 
 - USB-CAN adapters (via python-can SLCAN)
 - gs_usb / candleLight adapters (candleLight, CANnectivity, CANable 2.x) via
-  `python-can-candle` — no kernel driver needed on macOS/Windows
+  `python-can-candle` — no kernel driver needed on macOS
 - Serial CAN adapters (via pyserial)
 - SocketCAN (Linux)
 - Virtual CAN (vcan) for testing
@@ -399,13 +399,13 @@ The application includes **automatic device detection** on all supported OSes:
 | **macOS**  | `/dev/cu.usbserial*`, `/dev/cu.usbmodem*` | — |
 | **Linux**  | `/dev/ttyUSB0`, `/dev/ttyACM0`           | `can0`, `vcan0` |
 
-### gs_usb / candleLight adapters (macOS, Windows)
+### gs_usb / candleLight adapters (macOS)
 
 Adapters running candleLight, CANnectivity or CANable 2.x firmware speak the
 `gs_usb` protocol. On Linux the kernel driver exposes them as `canN`; on macOS
-and Windows there is no such driver, so the app talks to the adapter directly
-through python-can's `candle` backend (`python-can-candle`, installed with the
-requirements).
+there is no such driver (and Windows is not packaged yet), so the app talks to
+the adapter directly through python-can's `candle` backend
+(`python-can-candle`, installed with the requirements).
 
 Press **Scan Devices** and each channel appears as `<serial>:<index>` (for
 example `2088339B413250013:0`). Select it, set the **Nominal bitrate** (shown as
@@ -413,6 +413,11 @@ example `2088339B413250013:0`). Select it, set the **Nominal bitrate** (shown as
 the adapter does not show up under `/dev/cu.*`. The Settings dialog shows the
 detected driver under the device (`gs_usb / candleLight`) and disables the
 serial-only fields (COM Baudrate, RTS HS).
+
+On Linux these adapters are listed only as their SocketCAN interface (`canN`):
+the kernel driver claims the USB device, so the direct USB path cannot open it.
+*macOS* is the platform where the app talks to the adapter directly; Windows is
+not packaged yet.
 
 CAN FD is enabled per bus with **CAN FD** plus a **Data bitrate**. The presets
 are driver-aware: SocketCAN offers **1/2/4/5/8 Mbit/s**, while the native
@@ -472,6 +477,12 @@ the interface up (or shows that command), and opens the socket in FD mode.
 Received FD frames (up to 64 bytes) are displayed by the monitor and tracer,
 and the transmit panel can send 64-byte FD frames with optional BRS.
 
+The kernel link is authoritative for FD: if `can0` is already configured as FD
+but **CAN FD** is not ticked for that bus, the app still opens the socket in FD
+mode so FD frames are not silently dropped (it logs a notice). Ticking **CAN FD**
+on a classical link is either fixed on bring-up (when **Bring interface up on
+connect** is enabled) or reported as an error with the command that would fix it.
+
 ### Connection Settings
 
 Configure in **Settings** dialog (Ctrl+,):
@@ -479,7 +490,7 @@ Configure in **Settings** dialog (Ctrl+,):
 **Device Configuration:**
 - **CAN Device**: Select your adapter (e.g., `/dev/tty.usbserial`, `can0`)
 - **COM Baudrate**: Serial communication speed (default: 115200 bps). SLCAN only; disabled for SocketCAN and gs_usb/candle
-- **CAN Baudrate**: CAN bus speed (125K, 250K, 500K, 1M). With **CAN FD** ticked the label becomes **Nominal bitrate**, and the FD **Data bitrate** (1/4/5/8 Mbit/s) is configured separately
+- **CAN Baudrate**: CAN bus speed (125K, 250K, 500K, 1M). With **CAN FD** ticked the label becomes **Nominal bitrate**, and the FD **Data bitrate** is configured separately (driver-aware presets: 1/2/4/5/8 Mbit/s on SocketCAN, 1/4/5/8 on the native candle backend)
 
 **Operating Modes:**
 - **Normal Mode**: Receive and Transmit messages
@@ -577,7 +588,7 @@ Work with multiple CAN buses simultaneously. Configure up to multiple CAN interf
    - **Name**: Identifier for the bus (e.g., "CAN1", "CAN2", "Engine", "Body")
    - **Device**: Physical device path (e.g., `/dev/ttyUSB0`, `can0`, `/dev/cu.usbserial-1`, or a gs_usb channel such as `2088339B413250013:0`)
    - **Baudrate / Nominal bitrate**: CAN bus speed (125k, 250k, 500k, 1000k, or custom). The label changes to **Nominal bitrate** when **CAN FD** is ticked. On SocketCAN this is set by the kernel: the app reads the real value back and shows it in the status bar
-   - **CAN FD + Data bitrate**: FD frames with up to 64 bytes and optional BRS; the data phase uses 1/4/5/8 Mbit/s
+   - **CAN FD + Data bitrate**: FD frames with up to 64 bytes and optional BRS; the data phase uses driver-aware presets (1/2/4/5/8 Mbit/s on SocketCAN, 1/4/5/8 on candle)
    - **Listen Only**: Enable for passive monitoring (no ACK, no transmission). For a two-channel loopback with no other node, leave **both** channels in Normal mode — Listen Only does not ACK and the transmitter will go bus-off
    - **Bring interface up on connect**: (SocketCAN, opt-in) configure and bring the link up with `pkexec` when connecting
    - **COM Baudrate**: Serial port speed for SLCAN adapters (115200, 230400, etc.); disabled automatically for SocketCAN and gs_usb/candle

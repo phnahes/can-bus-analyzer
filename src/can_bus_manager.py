@@ -84,6 +84,7 @@ class CANBusInstance:
         self.interface: Optional[str] = None  # Interface actually used
         self.actual_bitrate: Optional[int] = None  # Kernel bitrate (SocketCAN)
         self.link_listen_only = False  # SocketCAN link state, when known
+        self.link_fd = False  # SocketCAN link is configured for CAN FD
         self.last_send_error: Optional[str] = None  # Why send() refused, if it did
 
     @property
@@ -194,7 +195,11 @@ class CANBusInstance:
         }
 
         if interface == 'socketcan':
-            if getattr(self.config, 'fd', False):
+            # The kernel link is authoritative: when it is already FD, open the
+            # socket in FD mode even if the bus setting was not ticked. Without
+            # it the kernel silently drops every CAN FD frame, which is exactly
+            # the symptom this backend used to have.
+            if getattr(self.config, 'fd', False) or self.link_fd:
                 kwargs['fd'] = True
             return kwargs
 
@@ -279,6 +284,16 @@ class CANBusInstance:
         needs_setup = (not link.up) or needs_fd_setup or clear_listen_only
 
         self.link_listen_only = link.listen_only
+        self.link_fd = bool(link.fd)
+
+        if link.up and link.fd and not wanted_fd:
+            # Honour the link: open FD so FD frames reach the app. The setting
+            # stays off, so the UI keeps showing the user's choice.
+            print(
+                f"[{self.config.name}] {channel} is configured for CAN FD; "
+                f"opening the socket in FD mode so FD frames are not dropped "
+                f"(tick 'CAN FD' in Settings to make this explicit)"
+            )
 
         if not needs_setup:
             self.actual_bitrate = link.bitrate
@@ -347,6 +362,7 @@ class CANBusInstance:
         print(f"[{self.config.name}] Interface configured: {channel} ({link.summary})")
         self.actual_bitrate = link.bitrate
         self.link_listen_only = link.listen_only
+        self.link_fd = bool(link.fd)
     
     def disconnect(self):
         """Disconnect from the CAN bus"""
