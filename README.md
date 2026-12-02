@@ -414,24 +414,29 @@ the adapter does not show up under `/dev/cu.*`. The Settings dialog shows the
 detected driver under the device (`gs_usb / candleLight`) and disables the
 serial-only fields (COM Baudrate, RTS HS).
 
-CAN FD is enabled per bus with **CAN FD** plus a **Data bitrate** (1/4/5/8 Mbit/s).
-This setting is honored by the candle and SocketCAN backends; SLCAN FD still
-needs a `BitTimingFd` and is not wired yet. In the transmit panel, tick **FD**
-and type the payload in the hex field (up to 64 bytes); **BRS** enables the
-data-phase bitrate switch. Payloads are zero-padded to the next legal CAN FD
-length (e.g. 9 bytes → 12). Monitor and Tracer show separate **FD** and **BRS**
-columns, so an FD frame is identifiable even with 8 bytes or without BRS.
+CAN FD is enabled per bus with **CAN FD** plus a **Data bitrate**. The presets
+are driver-aware: SocketCAN offers **1/2/4/5/8 Mbit/s**, while the native
+gs_usb/candle backend keeps **1/4/5/8 Mbit/s**. This setting is honored by the
+candle and SocketCAN backends; SLCAN FD still needs a `BitTimingFd` and is not
+wired yet. In the transmit panel, tick **FD** and type the payload in the hex
+field (up to 64 bytes); **BRS** enables the data-phase bitrate switch. Payloads
+are zero-padded to the next legal CAN FD length (e.g. 9 bytes → 12). Monitor
+and Tracer show separate **FD** and **BRS** columns, so an FD frame is
+identifiable even with 8 bytes or without BRS.
 
 Both channels of a dual adapter can be used at the same time (for example
 CAN1 on channel 0 and CAN2 on channel 1, or a gateway between them): the app
 opens the USB device once and multiplexes the channels internally.
 
-On the CANable 2.5 firmware used for validation, 1, 4, 5 and 8 Mbit/s data
-phases ran clean. **2 Mbit/s produced bit errors and rebooted the adapter**
-(FW 38.3.4), so it is not offered in Settings by default — use 5 Mbit/s unless
-your adapter/firmware documents otherwise. The full validation report (setup,
-20k-frame stress results, app/UI numbers and open issues) is in
-[`docs/reports/2026-11-26-gs_usb-can-fd.md`](docs/reports/2026-11-26-gs_usb-can-fd.md).
+On the CANable 2.5 firmware used for validation with the **candle backend on
+macOS**, 1, 4, 5 and 8 Mbit/s data phases ran clean. **2 Mbit/s produced bit
+errors and rebooted the adapter** (FW 38.3.4), so candle keeps 1/4/5/8. On
+**Linux the kernel owns the FD timing** and 2 Mbit/s completed 20,000 frames
+with 0 lost and 0 errors, so SocketCAN offers 1/2/4/5/8. Validation reports:
+[`docs/reports/2026-11-26-gs_usb-can-fd.md`](docs/reports/2026-11-26-gs_usb-can-fd.md)
+(macOS) and
+[`docs/reports/2026-12-02-monitor-split-playback.md`](docs/reports/2026-12-02-monitor-split-playback.md)
+(Linux/Monitor).
 
 ### SocketCAN on Linux (interface state)
 
@@ -756,9 +761,18 @@ On **macOS**, the modifier is shown and works as **Command (⌘)**. Shortcuts ar
 | [docs/BUILD.md](docs/BUILD.md) | Packaging and standalone build (py2app, PyInstaller, icons) |
 | [docs/GATEWAY.md](docs/GATEWAY.md) | **CAN Gateway** — Complete documentation: bidirectional routes, blocking, modification, loop prevention |
 | [docs/INTERNATIONALIZATION.md](docs/INTERNATIONALIZATION.md) | Internationalization (i18n): adding and editing translations |
+| [docs/MONITOR_AND_PLAYBACK.md](docs/MONITOR_AND_PLAYBACK.md) | **Monitor & Tracer** — FD/BRS columns, Monitor grouping, split-screen, playback, 20k test trace |
 | [docs/RELEASE_MANUAL.md](docs/RELEASE_MANUAL.md) | How to create a release manually on GitHub |
 | [docs/TESTING.md](docs/TESTING.md) | Test suite: headless Qt, virtual CAN, scaling guards, load benchmark |
+| [docs/TESTING_LINUX.md](docs/TESTING_LINUX.md) | Linux validation: gs_usb, SocketCAN, CAN FD, 2 Mbit/s and UI checks |
 | [docs/TOOLS.md](docs/TOOLS.md) | Overview of tools and scripts in the repository |
+
+### Validation Reports
+
+| Document | Description |
+|----------|-------------|
+| [docs/reports/2026-11-26-gs_usb-can-fd.md](docs/reports/2026-11-26-gs_usb-can-fd.md) | macOS: gs_usb/candleLight, CAN FD 20k-frame stress per data bitrate |
+| [docs/reports/2026-12-02-monitor-split-playback.md](docs/reports/2026-12-02-monitor-split-playback.md) | Linux: Monitor grouping, split-screen and playback fixes with 20k frames |
 
 ### Protocol Documentation
 
