@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+
+### Changed
+
+### Fixed
+
+---
+
+## [1.3.0] - 2026-12-02
+
+### Added
 - **gs_usb / candleLight backend** (`candle`, via `python-can-candle`): adapters running candleLight, CANnectivity or CANable 2.x firmware are now usable without a kernel driver on macOS (Windows is not packaged yet). *Scan Devices* lists every channel as `<serial>:<index>`, and the bus is opened with the selected bitrate, listen-only flag and optional CAN FD data bitrate
 - **CAN FD transmit**: FD checkbox, 64-byte hex payload field and BRS option in the transmit panel; FD flag and BRS survive add/edit, the transmit list save/load round-trip, playback and gateway forwarding. Payloads are padded to legal CAN FD lengths
 - **CAN FD frames in the message model** (`is_fd`, `bitrate_switch`), preserved in JSON and CSV logs and restored when loading (legacy files default to Classical CAN)

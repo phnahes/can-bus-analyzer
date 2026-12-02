@@ -1,6 +1,6 @@
 # CAN Analyzer
 
-[![Version](https://img.shields.io/badge/version-1.2.5-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.3.0-blue.svg)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 
 A comprehensive CAN bus analyzer with SLCAN support, protocol decoders, and real-time analysis. Built with Python and PyQt6. **Runs on macOS and Linux.**
@@ -987,7 +987,7 @@ Contributions are welcome! Here's how you can help:
 
 See [CHANGELOG.md](CHANGELOG.md) for detailed version history and release notes.
 
-**Latest Release: v1.2.5** - UI performance, SocketCAN link setup and honest Listen Only
+**Latest Release: v1.3.0** - UI performance, SocketCAN link setup and honest Listen Only
 - **No more UI stalls under high-rate traffic**: frames are drained in bounded per-tick batches, monitor rows are indexed, and the Tracer keeps a ring buffer of the newest rows (configurable, default 20000)
 - **Frame counter that keeps counting**: the Tracer ID column no longer stops at the ring-buffer limit, and the status bar counts every received frame
 - **SocketCAN interface discovery**: *Scan Devices* lists the real `can*`/`vcan*` interfaces with state and bitrates (`ip -j -d link show type can`)
@@ -1087,7 +1087,7 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 - **Validation** (v1.3.0): 209 headless tests; Linux CAN FD validated with 20,000 frames per rate (0 lost) on the can-module USBCANFD DUAL
 - **FTCAN / WB-O2** (v1.2.1): Devices tab in FTCAN analyzer; special IDs for WB-O2 config/association; `tools/ftcan/wbo2_nano_config_tx.py` for scale presets over CAN
 - **Packaging docs** (v1.2.2): `docs/BUILD.md` documents local build, version bump, tag push, and CI release builds
-- **CAN Gateway Enhancements** (v1.2.5):
+- **CAN Gateway Enhancements** (v1.3.0):
   - ✅ **Bidirectional Gateway** with automatic loop prevention
   - ✅ **Visual Indicators** (🚫 blocked, ➡️ forwarded, ✏️ modified, 🔄 loop prevented)
   - ✅ **Directional Rules** for blocking and modification

@@ -2,9 +2,9 @@
 CAN Analyzer - Main modules
 """
 
-__version__ = "1.2.5"
+__version__ = "1.3.0"
 # Build/release identifier (YYYY.MM); update on release
-__build__ = "2026.10"
+__build__ = "2026.12"
 # Export models from new models package
 from .models import (
     CANMessage,
