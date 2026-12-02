@@ -32,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - FD payloads longer than 8 bytes are sent as FD frames instead of failing or being truncated
 - Incoming frames longer than 8 bytes are forwarded by the gateway as FD frames
 - Diff highlighting no longer wraps bold (changed) bytes into a second line and spills into the next row; the Data column is painted on one line and elided, with the full payload in the tooltip
+- **vcan support on Linux**: interface discovery no longer runs `ip link show type can` (which hides vcan links), and bringing a vcan link up uses a plain `ip link set dev vcanN up` instead of the invalid `type can bitrate …` form
+- **SocketCAN control modes**: `ctrlmode` values are compared case-insensitively, so real iproute2 output (`LISTEN-ONLY`, `FD`) is detected instead of silently reported as disabled
+- **Stale listen-only link on bring-up**: the kernel keeps `ctrlmode` across bitrate changes, so a link left in listen-only kept discarding TX even when the config asked for normal mode. Bring-up now appends `listen-only off` in that case, and the suggested command/dialog carries the same flag
 
 ---
 

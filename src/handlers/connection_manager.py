@@ -185,6 +185,7 @@ class ConnectionManager:
                 'dbitrate': bus_cfg.get('dbitrate', 0),
                 'fd': bus_cfg.get('fd', False),
                 'listen_only': bus_cfg.get('listen_only', False),
+                'clear_listen_only': getattr(error, 'clear_listen_only', False),
                 'command': error.command,
                 'detail': str(error),
             })

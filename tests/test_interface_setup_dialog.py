@@ -47,6 +47,28 @@ def test_bring_up_reports_failures_without_closing(qapp, monkeypatch):
     assert dialog.configured is False
 
 
+def test_bring_up_clears_a_stale_listen_only_link(qapp, monkeypatch):
+    request = dict(
+        REQUEST,
+        clear_listen_only=True,
+        command="sudo ip link set dev can2 up type can bitrate 500000 listen-only off",
+    )
+    dialog = InterfaceSetupDialog([request], parent=None)
+    seen = {}
+
+    def fake_bring_up(*args, **kwargs):
+        seen.update(kwargs)
+        return True, "", ["ip", "link"]
+
+    monkeypatch.setattr(
+        "src.dialogs.interface_setup_dialog.bring_up", fake_bring_up
+    )
+
+    dialog._bring_up()
+
+    assert seen["clear_listen_only"] is True
+
+
 def test_bring_up_marks_configured_on_success(qapp, monkeypatch):
     dialog = InterfaceSetupDialog([REQUEST], parent=None)
 

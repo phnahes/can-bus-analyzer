@@ -247,12 +247,19 @@ class CANBusInstance:
         link = get_link(channel, use_cache=False)
 
         wanted_fd = bool(getattr(self.config, 'fd', False))
+        wanted_listen_only = bool(self.config.listen_only)
+        # Ctrlmode survives bitrate changes: a link left in listen-only keeps
+        # dropping TX until we explicitly turn it off.
+        clear_listen_only = bool(
+            link is not None and link.listen_only and not wanted_listen_only
+        )
         argv = build_up_command(
             channel,
             self.config.baudrate,
             dbitrate=getattr(self.config, 'dbitrate', 0) or None,
             fd=wanted_fd,
-            listen_only=bool(self.config.listen_only),
+            listen_only=wanted_listen_only,
+            clear_listen_only=clear_listen_only,
         )
         command = format_command(argv)
 
@@ -275,7 +282,11 @@ class CANBusInstance:
                 detail=f"{channel}: CAN FD requested but the link is not FD ({link.summary})",
             )
 
-        needs_setup = (not link.up) or (wanted_fd and not link.fd)
+        needs_setup = (
+            (not link.up)
+            or (wanted_fd and not link.fd)
+            or clear_listen_only
+        )
 
         self.link_listen_only = link.listen_only
 
@@ -296,14 +307,23 @@ class CANBusInstance:
             return
 
         if not self.config.bring_up:
+            if clear_listen_only:
+                detail = (
+                    f"{channel} is {link.summary} but this bus is configured to "
+                    f"transmit; listen-only must be turned off. Enable 'Bring "
+                    f"interface up on connect' or run the command manually."
+                )
+            else:
+                detail = (
+                    f"{channel} is {link.summary}. Enable 'Bring interface up on "
+                    f"connect' in Settings or run the command manually."
+                )
             raise InterfaceDownError(
                 channel,
                 command=command,
                 reason="down" if not link.up else "not configured as requested",
-                detail=(
-                    f"{channel} is {link.summary}. Enable 'Bring interface up on "
-                    f"connect' in Settings or run the command manually."
-                ),
+                detail=detail,
+                clear_listen_only=clear_listen_only,
             )
 
         ok, output, argv = bring_up(
@@ -311,7 +331,8 @@ class CANBusInstance:
             self.config.baudrate,
             dbitrate=getattr(self.config, 'dbitrate', 0) or None,
             fd=wanted_fd,
-            listen_only=bool(self.config.listen_only),
+            listen_only=wanted_listen_only,
+            clear_listen_only=clear_listen_only,
         )
         link = get_link(channel)
 

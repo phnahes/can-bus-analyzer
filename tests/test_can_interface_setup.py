@@ -99,6 +99,48 @@ def test_parse_unknown_operstate_is_down():
     assert vcan0.bitrate == 250000
 
 
+def test_parse_ctrlmode_is_case_insensitive():
+    """Real iproute2 prints LISTEN-ONLY/FD upper-case, not lower-case."""
+    payload = json.dumps(
+        [
+            {
+                "ifname": "can2",
+                "flags": [],
+                "operstate": "UP",
+                "linkinfo": {
+                    "info_kind": "can",
+                    "info_data": {
+                        "ctrlmode": ["LISTEN-ONLY", "FD"],
+                        "bittiming": {"bitrate": 500000},
+                    },
+                },
+            }
+        ]
+    )
+
+    link = cis.parse_link_list(payload)[0]
+
+    assert link.listen_only is True
+    assert link.fd is True
+
+
+def test_parse_ignores_non_can_links():
+    """`ip link show` (no type filter) also returns ethernet/wifi links."""
+    payload = json.dumps(
+        [
+            {"ifname": "eth0", "flags": ["UP"], "linkinfo": {"info_kind": "veth"}},
+            {"ifname": "wlan0", "flags": [], "linkinfo": {"info_kind": "other"}},
+            {
+                "ifname": "vcan0",
+                "flags": ["UP"],
+                "linkinfo": {"info_kind": "vcan"},
+            },
+        ]
+    )
+
+    assert [link.name for link in cis.parse_link_list(payload)] == ["vcan0"]
+
+
 @pytest.mark.parametrize("payload", ["", "   ", "not json", "{}x", "[1,2]"])
 def test_parse_tolerates_garbage(payload):
     assert cis.parse_link_list(payload) == []
@@ -122,6 +164,23 @@ def test_build_up_command_fd_and_listen_only():
     assert argv[argv.index("dbitrate") + 1] == "5000000"
     assert argv[argv.index("fd") + 1] == "on"
     assert argv[argv.index("listen-only") + 1] == "on"
+
+
+def test_build_up_command_clears_stale_listen_only():
+    argv = cis.build_up_command("can2", 500000, clear_listen_only=True)
+
+    assert argv[argv.index("listen-only") + 1] == "off"
+
+
+def test_build_up_command_does_not_touch_ctrlmode_by_default():
+    assert "listen-only" not in cis.build_up_command("can2", 500000)
+
+
+def test_build_up_command_vcan_has_no_bit_timing():
+    """`... up type can bitrate ...` fails on vcan with EOPNOTSUPP."""
+    argv = cis.build_up_command("vcan0", 500000)
+
+    assert argv[1:] == ["link", "set", "dev", "vcan0", "up"]
 
 
 def test_build_up_command_fd_requires_data_bitrate():

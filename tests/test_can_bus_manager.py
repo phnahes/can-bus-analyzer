@@ -229,7 +229,8 @@ def test_down_link_with_bring_up_configures_it(monkeypatch, linux):
     def fake_get_link(name, use_cache=True):
         return links.pop(0) if links else CanLink(name="can2", up=True, bitrate=500000)
 
-    def fake_bring_up(name, bitrate, dbitrate=None, fd=False, listen_only=False):
+    def fake_bring_up(name, bitrate, dbitrate=None, fd=False, listen_only=False,
+                      clear_listen_only=False):
         calls.update(name=name, bitrate=bitrate)
         return True, "", ["ip", "link"]
 
@@ -275,6 +276,56 @@ def test_fd_requested_but_link_not_fd_raises(monkeypatch, linux):
         instance._prepare_socketcan()
 
     assert "CAN FD" in str(excinfo.value)
+
+
+def test_stale_link_listen_only_without_bring_up_raises_with_off_command(
+    monkeypatch, linux
+):
+    _patch_link(
+        monkeypatch,
+        CanLink(name="can2", up=True, bitrate=500000, listen_only=True),
+    )
+    instance = make_instance(channel="can2", listen_only=False)
+
+    with pytest.raises(InterfaceDownError) as excinfo:
+        instance._prepare_socketcan()
+
+    assert "listen-only off" in excinfo.value.command
+
+
+def test_stale_link_listen_only_is_cleared_with_bring_up(monkeypatch, linux):
+    calls = {}
+    links = [
+        CanLink(name="can2", up=True, bitrate=500000, listen_only=True),
+        CanLink(name="can2", up=True, bitrate=500000, listen_only=False),
+    ]
+
+    def fake_get_link(name, use_cache=True):
+        return links.pop(0) if links else CanLink(
+            name="can2", up=True, bitrate=500000, listen_only=False
+        )
+
+    def fake_bring_up(name, bitrate, dbitrate=None, fd=False, listen_only=False,
+                      clear_listen_only=False):
+        calls.update(
+            name=name,
+            listen_only=listen_only,
+            clear_listen_only=clear_listen_only,
+        )
+        return True, "", ["ip", "link", "set", "dev", name, "up"]
+
+    monkeypatch.setattr(cbm, "get_link", fake_get_link)
+    monkeypatch.setattr(cbm, "bring_up", fake_bring_up)
+
+    instance = make_instance(channel="can2", listen_only=False, bring_up=True)
+    instance._prepare_socketcan()
+
+    assert calls == {
+        "name": "can2",
+        "listen_only": False,
+        "clear_listen_only": True,
+    }
+    assert instance.link_listen_only is False
 
 
 def test_listen_only_mismatch_warns_but_connects(monkeypatch, linux, capsys):

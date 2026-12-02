@@ -51,11 +51,13 @@ class InterfaceDownError(Exception):
     """Raised when a SocketCAN interface exists but is not usable."""
 
     def __init__(self, channel: str, command: Optional[str] = None,
-                 detail: str = "", reason: str = "down"):
+                 detail: str = "", reason: str = "down",
+                 clear_listen_only: bool = False):
         self.channel = channel
         self.command = command
         self.detail = detail
         self.reason = reason
+        self.clear_listen_only = clear_listen_only
         super().__init__(detail or f"Interface {channel} is {reason}")
 
 
@@ -68,21 +70,24 @@ def _ctrlmode_names(info_data: Dict) -> List[str]:
     names = []
     for item in info_data.get("ctrlmode") or []:
         if isinstance(item, str):
-            names.append(item)
+            # iproute2 renders these upper-case ("LISTEN-ONLY", "FD").
+            names.append(item.lower())
         elif isinstance(item, dict):
             if item.get("state", True) is False:
                 continue
             name = item.get("name")
             if name:
-                names.append(name)
+                names.append(str(name).lower())
     return names
 
 
 def parse_link_list(payload: str) -> List[CanLink]:
-    """Parse the JSON output of ``ip -j -d link show type can``.
+    """Parse the JSON output of ``ip -j -d link show``.
 
+    Only CAN links are kept: physical interfaces (``info_kind == "can"``) and
+    virtual ones (``info_kind == "vcan"``, which ``show type can`` omits).
     Tolerant on purpose: iproute2 versions differ in how ``ctrlmode`` and the
-    bit timing blocks are rendered.
+    bit timing blocks are rendered, and some fixtures omit ``info_kind``.
     """
     if not payload or not payload.strip():
         return []
@@ -108,6 +113,9 @@ def parse_link_list(payload: str) -> List[CanLink]:
         up = operstate == "UP" or "UP" in flags
 
         linkinfo = entry.get("linkinfo") or {}
+        info_kind = str(linkinfo.get("info_kind") or "").lower()
+        if info_kind and info_kind not in ("can", "vcan"):
+            continue
         info_data = linkinfo.get("info_data") or {}
         ctrl = _ctrlmode_names(info_data)
 
@@ -140,8 +148,19 @@ def _ip_binary() -> str:
 
 
 def build_up_command(name: str, bitrate: int, dbitrate: Optional[int] = None,
-                     fd: bool = False, listen_only: bool = False) -> List[str]:
-    """Build the canonical ``ip link set ... up type can ...`` argv."""
+                     fd: bool = False, listen_only: bool = False,
+                     clear_listen_only: bool = False) -> List[str]:
+    """Build the canonical ``ip link set ... up type can ...`` argv.
+
+    ``clear_listen_only`` appends ``listen-only off``: the kernel keeps the
+    control mode across bitrate changes, so a link left in listen-only would
+    keep discarding TX even when the configuration asks for normal mode.
+    """
+    # vcan has no bit timing: "type can bitrate ..." fails with
+    # "RTNETLINK answers: Operation not supported", a plain "up" is enough.
+    if str(name).lower().startswith("vcan"):
+        return [_ip_binary(), "link", "set", "dev", name, "up"]
+
     argv = [_ip_binary(), "link", "set", "dev", name, "up", "type", "can",
             "bitrate", str(int(bitrate))]
 
@@ -152,6 +171,8 @@ def build_up_command(name: str, bitrate: int, dbitrate: Optional[int] = None,
 
     if listen_only:
         argv += ["listen-only", "on"]
+    elif clear_listen_only:
+        argv += ["listen-only", "off"]
 
     return argv
 
@@ -194,7 +215,9 @@ def list_can_interfaces(runner: Optional[Callable] = None,
         return list(_CACHE[1])
 
     runner = runner or default_runner
-    ok, output = runner([_ip_binary(), "-j", "-d", "link", "show", "type", "can"])
+    # No "type can" filter: it hides vcan links, and vcan is the documented
+    # way to exercise the analyzer without hardware.
+    ok, output = runner([_ip_binary(), "-j", "-d", "link", "show"])
     links = parse_link_list(output) if ok else []
 
     _CACHE = (now, links)
@@ -216,6 +239,7 @@ def ip_available() -> bool:
 
 def bring_up(name: str, bitrate: int, dbitrate: Optional[int] = None,
              fd: bool = False, listen_only: bool = False,
+             clear_listen_only: bool = False,
              runner: Optional[Callable] = None,
              elevate: bool = True) -> Tuple[bool, str, List[str]]:
     """Bring an interface up with the requested timings.
@@ -225,7 +249,8 @@ def bring_up(name: str, bitrate: int, dbitrate: Optional[int] = None,
     exactly what was executed.
     """
     argv = build_up_command(
-        name, bitrate, dbitrate=dbitrate, fd=fd, listen_only=listen_only
+        name, bitrate, dbitrate=dbitrate, fd=fd, listen_only=listen_only,
+        clear_listen_only=clear_listen_only,
     )
 
     cmd = list(argv)
