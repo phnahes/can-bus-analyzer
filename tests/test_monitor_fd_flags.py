@@ -26,20 +26,30 @@ def test_populate_monitor_mode_keeps_fd_and_brs(make_table, make_msg):
     assert table.item(rows["0x100"], 10).text() == ""
 
 
-def test_populate_monitor_mode_uses_last_frame_flags(make_table, make_msg):
-    table, _, _, parent = make_table()
+def test_populate_monitor_mode_uses_frame_format_as_group(make_table, make_msg, colors):
+    table, manager, _, parent = make_table()
     parent.logger = logging.getLogger("test-monitor")
     parent.received_messages = [
-        make_msg(can_id=0x200, data=b"\x01", is_fd=True, bitrate_switch=False),
+        make_msg(can_id=0x200, data=b"\x01"),
+        make_msg(can_id=0x200, data=b"\x02", is_fd=True, bitrate_switch=False),
+        make_msg(can_id=0x200, data=bytes(range(16)), is_fd=True, bitrate_switch=True),
         make_msg(can_id=0x200, data=bytes(range(16)), is_fd=True, bitrate_switch=True),
     ]
 
     TracerModeManager(parent)._populate_monitor_mode()
 
-    assert table.rowCount() == 1
+    assert table.rowCount() == 3
+    # Same ID and interface, split as Classical -> FD -> FD+BRS.
+    assert [table.item(r, 4).text() for r in range(3)] == ["1", "1", "16"]
+    assert [table.item(r, 1).text() for r in range(3)] == ["1", "1", "2"]
+    assert [table.item(r, 9).text() for r in range(3)] == ["", "✓", "✓"]
+    assert [table.item(r, 10).text() for r in range(3)] == ["", "", "✓"]
+
+    # A live frame must update its own format row, not create a duplicate.
+    manager.add_message_monitor(table, make_msg(can_id=0x200, data=b"\x03"), colors)
+    assert table.rowCount() == 3
     assert table.item(0, 1).text() == "2"
-    assert table.item(0, 9).text() == "✓"
-    assert table.item(0, 10).text() == "✓"
+    assert table.item(0, 5).text() == "03"
 
 
 class _RecordingStub:

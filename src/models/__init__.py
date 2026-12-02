@@ -9,7 +9,7 @@ This package contains all data models organized by domain:
 """
 
 # CAN Message and Filter
-from .can_message import CANMessage, CANFilter, pad_fd_payload
+from .can_message import CANMessage, CANFilter, pad_fd_payload, monitor_group_key
 
 # Configuration
 from .config import CANConfig
@@ -31,6 +31,7 @@ __all__ = [
     'CANMessage',
     'CANFilter',
     'pad_fd_payload',
+    'monitor_group_key',
     
     # Configuration
     'CANConfig',

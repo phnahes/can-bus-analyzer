@@ -19,7 +19,7 @@ from PyQt6.QtGui import QFont, QFontMetrics
 from typing import Optional, Dict
 import bisect
 import weakref
-from ..models.can_message import CANMessage
+from ..models.can_message import CANMessage, monitor_group_key
 
 
 class _DiffDataBoldDelegate(QStyledItemDelegate):
@@ -317,10 +317,16 @@ class ReceiveTableManager:
             except ValueError:
                 continue
             channel = channel_item.text().split()[0] if channel_item.text() else ""
-            if (can_id, channel) in index:
+            # Monitor rows carry the frame format in the FD/BRS columns.
+            fd_item = table.item(row, 9) if table.columnCount() > 10 else None
+            brs_item = table.item(row, 10) if table.columnCount() > 10 else None
+            is_fd = bool(fd_item and fd_item.text())
+            brs = bool(brs_item and brs_item.text()) and is_fd
+            key = (can_id, channel, is_fd, brs)
+            if key in index:
                 continue
-            index[(can_id, channel)] = row
-            keys.append((can_id, channel))
+            index[key] = row
+            keys.append(key)
 
     # ------------------------------------------------------------------
     # Tracer mode (batched + bounded)
@@ -436,7 +442,7 @@ class ReceiveTableManager:
             highlight: Whether to highlight the message
         """
         # Keep counters/period updated regardless of Diff filtering.
-        counter_key = (msg.can_id, msg.source)
+        counter_key = monitor_group_key(msg)
         
         # Calculate period BEFORE updating timestamp
         period_str = self.message_handler.calculate_period(msg, counter_key)
@@ -461,7 +467,7 @@ class ReceiveTableManager:
 
         # Look up the row through the index instead of scanning the table.
         state = self._table_state(table)
-        key = (msg.can_id, msg.source)
+        key = monitor_group_key(msg)
         existing_row = state['index'].get(key)
 
         if existing_row is not None:

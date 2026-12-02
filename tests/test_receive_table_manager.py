@@ -59,6 +59,37 @@ def test_monitor_same_id_different_channel_sorted_by_channel(make_table, make_ms
     assert [table.item(r, 2).text() for r in range(table.rowCount())] == ["CAN1", "CAN2"]
 
 
+def test_monitor_separates_classical_fd_and_fd_brs(make_table, make_msg, colors):
+    table, manager, _, _ = make_table()
+
+    manager.add_message_monitor(table, make_msg(can_id=0x200, data=b"\x01"), colors)
+    manager.add_message_monitor(
+        table, make_msg(can_id=0x200, data=bytes(12), is_fd=True), colors
+    )
+    fd_brs = make_msg(can_id=0x200, data=bytes(range(64)), is_fd=True, bitrate_switch=True)
+    manager.add_message_monitor(table, fd_brs, colors)
+    manager.add_message_monitor(table, fd_brs, colors)
+
+    # Classical -> FD -> FD+BRS, with their own counters.
+    assert table.rowCount() == 3
+    assert [table.item(r, 4).text() for r in range(3)] == ["1", "12", "64"]
+    assert [table.item(r, 1).text() for r in range(3)] == ["1", "1", "2"]
+    assert [table.item(r, 9).text() for r in range(3)] == ["", "✓", "✓"]
+    assert [table.item(r, 10).text() for r in range(3)] == ["", "", "✓"]
+
+
+def test_monitor_brs_without_fd_stays_classical(make_table, make_msg, colors):
+    table, manager, _, _ = make_table()
+
+    manager.add_message_monitor(
+        table, make_msg(can_id=0x300, data=b"\x01", bitrate_switch=True), colors
+    )
+
+    assert table.rowCount() == 1
+    assert table.item(0, 9).text() == ""
+    assert table.item(0, 10).text() == ""
+
+
 def test_index_recovers_after_table_cleared_externally(make_table, make_msg, colors):
     table, manager, _, _ = make_table()
     manager.add_message_monitor(table, make_msg(can_id=0x100), colors)
@@ -190,7 +221,7 @@ def test_setup_table_resets_index(make_table, make_msg, colors, tracer):
     if not tracer:
         # Index is rebuilt from the widget, so it must match the rows on screen.
         state = manager._table_state(table)
-        assert state["index"] == {(0x100, "CAN1"): 0}
+        assert state["index"] == {(0x100, "CAN1", False, False): 0}
 
 
 # ---------------------------------------------------------------------------

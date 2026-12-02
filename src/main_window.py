@@ -1367,7 +1367,7 @@ class CANAnalyzerWindow(QMainWindow):
     def show_statistics(self):
         """Show statistics"""
         total_msgs = sum(self.message_counters.values())
-        unique_ids = len(self.message_counters)
+        unique_ids = len({(key[0], key[1]) for key in self.message_counters})
         
         stats_text = f"CAN Bus Statistics\n\n"
         stats_text += f"Total Messages: {total_msgs}\n"
@@ -1380,8 +1380,13 @@ class CANAnalyzerWindow(QMainWindow):
             stats_text += "Top 5 most frequent IDs:\n"
             sorted_ids = sorted(self.message_counters.items(), key=lambda x: x[1], reverse=True)[:5]
             for counter_key, count in sorted_ids:
-                can_id, source = counter_key
-                stats_text += f"  0x{can_id:03X} ({source}): {count} messages\n"
+                can_id, source = counter_key[0], counter_key[1]
+                frame_format = ""
+                if len(counter_key) >= 4 and counter_key[2]:
+                    frame_format = " FD+BRS" if counter_key[3] else " FD"
+                stats_text += (
+                    f"  0x{can_id:03X} ({source}{frame_format}): {count} messages\n"
+                )
         
         MessageBoxHelper.show_info(self, "Statistics", stats_text)
     

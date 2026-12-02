@@ -104,6 +104,19 @@ class CANMessage:
         return " ".join([f"{b:08b}" for b in self.data])
 
 
+def monitor_group_key(msg) -> tuple:
+    """Grouping key for Monitor mode: ID, source and frame format.
+
+    A CAN ID can legitimately be sent as Classical CAN and as CAN FD on the
+    same bus, and BRS is a per-frame choice. Keeping only ``(can_id, source)``
+    made those variants share one row (and the FD/BRS ticks of the last
+    frame). The tuple sorts as Classical CAN, FD without BRS, FD with BRS.
+    """
+    is_fd = bool(getattr(msg, 'is_fd', False))
+    brs = bool(getattr(msg, 'bitrate_switch', False)) and is_fd
+    return (msg.can_id, msg.source, is_fd, brs)
+
+
 @dataclass
 class CANFilter:
     """Represents a CAN filter (hardware or software)"""

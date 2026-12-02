@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QTableWidgetItem
 from PyQt6.QtCore import Qt
 from collections import defaultdict
 from ..ui import table_helpers
+from ..models import monitor_group_key
 
 
 class TracerModeManager:
@@ -142,7 +143,7 @@ class TracerModeManager:
             if not self.parent.message_passes_filter(msg):
                 continue
             
-            counter_key = (msg.can_id, msg.source)
+            counter_key = monitor_group_key(msg)
             
             self.parent.message_counters[counter_key] += 1
             count = self.parent.message_counters[counter_key]
@@ -164,7 +165,8 @@ class TracerModeManager:
         self.parent.receive_table.setRowCount(unique_ids)
         
         row_idx = 0
-        for (can_id, source), data in sorted(id_data.items(), key=lambda x: (x[0][0], x[0][1])):
+        # Keys already sort as ID -> source -> Classical/FD/FD+BRS.
+        for (can_id, source, is_fd, brs), data in sorted(id_data.items()):
             msg = data['msg']
             count = data['count']
             period_str = data['period']
@@ -184,14 +186,12 @@ class TracerModeManager:
             table_helpers.set_centered_item(self.parent.receive_table, row_idx, 6, period_str)        # Period
             self.parent.receive_table.setItem(row_idx, 7, QTableWidgetItem(ascii_str))                # ASCII
             self.parent.receive_table.setItem(row_idx, 8, QTableWidgetItem(msg.comment))              # Comment
-            # FD/BRS come from the last frame of the ID, like the payload.
+            # The flags define the row, so they never change while it lives.
             table_helpers.set_centered_item(
-                self.parent.receive_table, row_idx, 9,
-                "✓" if getattr(msg, 'is_fd', False) else ""
+                self.parent.receive_table, row_idx, 9, "✓" if is_fd else ""
             )                                                                                         # FD
             table_helpers.set_centered_item(
-                self.parent.receive_table, row_idx, 10,
-                "✓" if getattr(msg, 'bitrate_switch', False) else ""
+                self.parent.receive_table, row_idx, 10, "✓" if brs else ""
             )                                                                                         # BRS
 
             row_idx += 1

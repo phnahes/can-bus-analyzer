@@ -9,7 +9,7 @@ import threading
 import queue
 from typing import List, Dict, Callable, Optional
 from collections import defaultdict
-from ..models import CANMessage
+from ..models import CANMessage, monitor_group_key
 from ..logger import get_logger
 
 
@@ -283,20 +283,23 @@ class MessageHandler:
             'should_highlight': count > 1,
             'gateway_action': msg.gateway_action,
             'is_fd': bool(getattr(msg, 'is_fd', False)),
-            'bitrate_switch': bool(getattr(msg, 'bitrate_switch', False)),
+            'bitrate_switch': (
+                bool(getattr(msg, 'bitrate_switch', False))
+                and bool(getattr(msg, 'is_fd', False))
+            ),
         }
     
     def update_counter(self, msg: CANMessage) -> tuple:
         """
-        Update message counter for a CAN ID + source.
+        Update message counter for a CAN ID + source + frame format.
         
         Args:
             msg: CAN message
             
         Returns:
-            Tuple of (can_id, source) as counter key
+            Tuple of (can_id, source, is_fd, bitrate_switch) as counter key
         """
-        counter_key = (msg.can_id, msg.source)
+        counter_key = monitor_group_key(msg)
         
         # Use parent's counters if available, otherwise use local
         if self.message_counters is None:
