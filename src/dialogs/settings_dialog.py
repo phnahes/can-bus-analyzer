@@ -3,6 +3,7 @@ Settings Dialog - Connection settings
 """
 
 import sys
+import os
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QComboBox, QCheckBox, QDialogButtonBox, QPushButton,
@@ -17,6 +18,7 @@ from ..theme import get_adaptive_colors
 from ..baudrate_detect_dialog import BaudrateDetectDialog
 from ..candle_backend import is_candle_channel, list_channels as list_candle_channels
 from ..storage_paths import get_default_saves_root_dir
+from ..usb_device_monitor import USBDeviceInfo, socketcan_usb_description
 
 from .usb_device_dialog import USBDeviceSelectionDialog
 
@@ -600,6 +602,37 @@ class SettingsDialog(QDialog):
             )
             if channel_input.currentText() not in {link.name for link in links}:
                 channel_input.setCurrentText(links[0].name)
+
+            # On Linux the kernel exposes the adapter as canN. Show those
+            # interfaces in the selection dialog (with any real USB-serial
+            # SLCAN adapter) instead of the motherboard ttyS ports.
+            if on_linux:
+                devices = []
+                for link in links:
+                    description = f"SocketCAN — {link.summary}"
+                    usb_info = socketcan_usb_description(link.name)
+                    if usb_info:
+                        description += f" ({usb_info})"
+                    devices.append(
+                        USBDeviceInfo(
+                            link.name,
+                            name=link.name,
+                            description=description,
+                        )
+                    )
+                if self.usb_monitor:
+                    for device in self.usb_monitor.get_serial_devices():
+                        name = os.path.basename(device.path)
+                        if name.startswith(("ttyS", "ttyAMA", "ttyO")):
+                            continue  # motherboard serial, not a USB adapter
+                        devices.append(device)
+                dialog = USBDeviceSelectionDialog(
+                    self, self.usb_monitor, devices=devices
+                )
+                if (dialog.exec() == QDialog.DialogCode.Accepted
+                        and dialog.selected_device):
+                    channel_input.setCurrentText(dialog.selected_device.path)
+                return
 
         if not self.usb_monitor:
             # No serial monitor: still offer gs_usb channels discovered here.

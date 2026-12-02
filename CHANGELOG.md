@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Split-screen no longer empties the Monitor panes**: enabling it (or returning from Tracer) ignored the messages already received, so both tables came up blank and the window looked frozen. Each pane is now rebuilt from the received frames for its channel, with counters and FD/BRS preserved
 - **Playback UI updates are marshalled to the GUI thread and throttled** (20 Hz): the worker used to touch the table, scroll it and repaint the progress label on every frame, which emitted `QBasicTimer` warnings and locked the interface on long traces, especially with split-screen. Tracer → Monitor with split-screen active also stops repopulating the same messages twice
 - **Linux interface discovery no longer lists lo/ethernet/wifi as CAN**: real `ip -j -d link show` omits `linkinfo` for those links, and the parser accepted a missing `info_kind`. It now falls back to `link_type == "can"`, so *Scan Devices* offers only `canN`/`vcanN`
+- **Scan Devices on Linux shows the CAN interfaces in the selection dialog**: the modal used to list motherboard `ttyS*` ports while `can0`/`can1` were only added to the combo behind it. It now lists the SocketCAN interfaces (with the USB adapter model/serial in the description) plus real USB-serial SLCAN adapters, and hides the motherboard serial ports
 
 ---
 

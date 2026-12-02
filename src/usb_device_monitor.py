@@ -34,6 +34,29 @@ def _is_serial_port_path(path: str) -> bool:
     return False
 
 
+def socketcan_usb_description(name: str) -> str:
+    """Return ``Product · Serial`` for the USB adapter behind a canN link.
+
+    On Linux the gs_usb kernel driver exposes the adapter as a SocketCAN
+    interface, so the ``<serial>:<index>`` name used by libusb is not available.
+    Read the USB parent in sysfs to keep showing the hardware identity in the
+    device list. Returns an empty string for vcan, non-USB links or when sysfs
+    is unavailable.
+    """
+    device = os.path.realpath(f"/sys/class/net/{name}/device")
+    usb_dir = os.path.dirname(device)
+
+    def read(attribute: str) -> str:
+        try:
+            with open(os.path.join(usb_dir, attribute), encoding="utf-8") as fh:
+                return fh.read().strip()
+        except OSError:
+            return ""
+
+    parts = [part for part in (read("product"), read("serial")) if part]
+    return " · ".join(parts)
+
+
 class USBDeviceInfo:
     """Information about a USB/Serial device"""
     

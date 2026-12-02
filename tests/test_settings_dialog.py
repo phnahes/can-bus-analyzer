@@ -234,8 +234,11 @@ def _scan_items(dialog):
 
 
 def test_scan_lists_can_interfaces_and_hides_candle_on_linux(qapp, monkeypatch):
+    from PyQt6.QtWidgets import QDialog
+
     from src import can_interface_setup as cis
     from src.candle_backend import CandleChannel
+    from src.dialogs import settings_dialog
 
     monkeypatch.setattr(cis, "sys_is_linux", lambda: True)
     monkeypatch.setattr(
@@ -246,6 +249,15 @@ def test_scan_lists_can_interfaces_and_hides_candle_on_linux(qapp, monkeypatch):
         "src.dialogs.settings_dialog.list_candle_channels",
         lambda: [CandleChannel(channel="ABC:0", serial="ABC", index=0)],
     )
+
+    class _Dialog:
+        def __init__(self, parent=None, usb_monitor=None, devices=None):
+            self.selected_device = None
+
+        def exec(self):
+            return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(settings_dialog, "USBDeviceSelectionDialog", _Dialog)
 
     items = _scan_items(SettingsDialog(parent=None, config=CONFIG, usb_monitor=None))
 
@@ -267,3 +279,65 @@ def test_scan_offers_candle_channels_off_linux(qapp, monkeypatch):
     items = _scan_items(SettingsDialog(parent=None, config=CONFIG, usb_monitor=None))
 
     assert "ABC:0" in items
+
+
+def test_scan_on_linux_shows_can_links_and_hides_ttyS(qapp, monkeypatch):
+    from PyQt6.QtWidgets import QDialog
+
+    from src import can_interface_setup as cis
+    from src.dialogs import settings_dialog
+    from src.usb_device_monitor import USBDeviceInfo
+
+    monkeypatch.setattr(cis, "sys_is_linux", lambda: True)
+    monkeypatch.setattr(
+        cis, "list_can_interfaces",
+        lambda: [
+            cis.CanLink(name="can0", up=True, bitrate=1_000_000),
+            cis.CanLink(name="can1", up=True, bitrate=1_000_000),
+        ],
+    )
+
+    class _Monitor:
+        def get_serial_devices(self):
+            return [USBDeviceInfo("/dev/ttyS0"), USBDeviceInfo("/dev/ttyUSB0")]
+
+    captured = {}
+
+    class _Dialog:
+        def __init__(self, parent=None, usb_monitor=None, devices=None):
+            captured["devices"] = devices
+
+        def exec(self):
+            return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(settings_dialog, "USBDeviceSelectionDialog", _Dialog)
+    monkeypatch.setattr(
+        settings_dialog, "socketcan_usb_description",
+        lambda name: "CANable 2.5 Candlelight · ABC123",
+    )
+
+    dialog = SettingsDialog(parent=None, config=CONFIG, usb_monitor=_Monitor())
+    channel_input = dialog.can_bus_widgets[0].channel_input
+    dialog._scan_device_for_bus(channel_input)
+
+    paths = [device.path for device in captured["devices"]]
+    assert paths == ["can0", "can1", "/dev/ttyUSB0"]
+    assert "/dev/ttyS0" not in paths
+    assert "CANable 2.5 Candlelight · ABC123" in captured["devices"][0].description
+    assert channel_input.currentText() == "can0"
+
+
+def test_usb_dialog_can_use_a_provided_device_list(qapp):
+    from src.dialogs.usb_device_dialog import USBDeviceSelectionDialog
+    from src.usb_device_monitor import USBDeviceInfo
+
+    dialog = USBDeviceSelectionDialog(
+        devices=[
+            USBDeviceInfo(
+                "can0", name="can0", description="SocketCAN — 1000k, UP"
+            )
+        ]
+    )
+
+    assert dialog.devices_table.rowCount() == 1
+    assert dialog.devices_table.item(0, 1).text() == "can0"
