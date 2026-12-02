@@ -1,87 +1,88 @@
-# Monitor, Tracer, split-screen e playback
+# Monitor, Tracer, split-screen and playback
 
-Referência de uso e comportamento das telas de recepção e do playback, com foco
-em CAN FD, agrupamento do Monitor, split-screen e reprodução de logs grandes.
+Usage and behaviour reference for the receive views and playback, focused on
+CAN FD, Monitor grouping, split-screen and replaying large logs.
 
 ---
 
-## 1. Colunas FD e BRS
+## 1. FD and BRS columns
 
-Tanto o Monitor quanto o Tracer mostram duas colunas separadas:
+Both Monitor and Tracer show two separate columns:
 
-| Tela | Colunas |
+| View | Columns |
 |---|---|
 | Tracer | `ID, Time, Channel, PID, DLC, Data, ASCII, Comment, FD, BRS` |
 | Monitor | `ID, Count, Channel, PID, DLC, Data, Period, ASCII, Comment, FD, BRS` |
 
-- **FD** marca frames CAN FD (`is_fd`).
-- **BRS** marca o bitrate switch da fase de dados (`bitrate_switch`).
-- DLC sozinho não identifica FD: um frame FD de 8 bytes é diferente de um
-  clássico de 8 bytes.
-- **BRS só existe em FD.** Um log antigo com `bitrate_switch=true` e
-  `is_fd=false` é tratado como clássico e não mostra o tick.
+- **FD** marks CAN FD frames (`is_fd`).
+- **BRS** marks the data-phase bitrate switch (`bitrate_switch`).
+- DLC alone does not identify FD: an 8-byte FD frame is different from an
+  8-byte classical one.
+- **BRS only exists in FD.** An old log with `bitrate_switch=true` and
+  `is_fd=false` is treated as classical and does not show the tick.
 
-Os flags são gravados no JSON/CSV e restaurados ao carregar. Logs antigos sem
-esses campos carregam como CAN clássico.
+The flags are written to JSON/CSV and restored when loading. Old logs without
+those fields load as Classical CAN.
 
 ---
 
-## 2. Agrupamento do Monitor
+## 2. Monitor grouping
 
-O Monitor agrupa por **ID + interface + formato do frame**:
+The Monitor groups by **ID + interface + frame format**:
 
 ```text
 (can_id, source, is_fd, bitrate_switch)
 ```
 
-A ordenação é:
+The ordering is:
 
 ```text
-ID  →  interface (CAN1, CAN2, ...)  →  Clássico  →  FD sem BRS  →  FD com BRS
+ID  →  interface (CAN1, CAN2, ...)  →  Classical  →  FD without BRS  →  FD with BRS
 ```
 
-Exemplo com o mesmo `0x400` na CAN1 em três formatos e um clássico na CAN2:
+Example with the same `0x400` on CAN1 in three formats and a classical one on
+CAN2:
 
 | # | Count | Channel | PID | DLC | FD | BRS |
 |--:|------:|---------|-----|----:|---|---|
 | 1 | 30 | CAN1 | 0x400 | 8 | — | — |
 | 2 | 20 | CAN1 | 0x400 | 12 | ✓ | — |
-| 3 | 1.470 | CAN1 | 0x400 | 64 | ✓ | ✓ |
+| 3 | 1,470 | CAN1 | 0x400 | 64 | ✓ | ✓ |
 | 4 | 40 | CAN2 | 0x400 | 8 | — | — |
 
-- **Count** e **Period** são por linha (por formato), não somando formatos.
-- O mesmo ID em interfaces diferentes gera linhas diferentes (Source muda).
-- O tick de uma linha **não muda**: os flags fazem parte da chave.
-- O índice de linhas é reconstruído a partir das colunas FD/BRS após
-  repopulações (troca de modo, filtros, split-screen), então frames ao vivo
-  atualizam a linha correta sem duplicar.
+- **Count** and **Period** are per row (per format); formats are not summed.
+- The same ID on different interfaces produces different rows (Source changes).
+- A row's tick **does not change**: the flags are part of the key.
+- The row index is rebuilt from the FD/BRS columns after repopulations (mode
+  switch, filters, split-screen), so live frames update the correct row without
+  duplicating it.
 
-### Velocidade/bitrate
+### Speed/bitrate
 
-Não existe agrupamento por velocidade porque o bitrate **não varia por frame**:
+There is no grouping by speed because the bitrate **does not vary per frame**:
 
-- nominal (arbitração) e data (fase rápida) são fixos por barramento enquanto o
-  link está de pé;
-- o que varia por frame é o **BRS** (usa ou não a fase rápida);
-- não há auto-negociação de bitrate em CAN FD;
-- mudar a velocidade exige reconfigurar a interface e todos os nós.
+- nominal (arbitration) and data (fast phase) are fixed per bus while the link
+  is up;
+- what varies per frame is **BRS** (whether the fast phase is used);
+- there is no bitrate auto-negotiation in CAN FD;
+- changing the speed requires reconfiguring the interface and every node.
 
-O log atual também não armazena o bitrate, então uma coluna de velocidade usaria
-a configuração atual dos buses, não a usada na gravação.
+The current log also does not store the bitrate, so a speed column would show
+the buses' current configuration, not the one used when recording.
 
 ---
 
 ## 3. Split-screen
 
-- Disponível **somente no modo Monitor**.
-- Cria dois painéis, um por canal (ex.: CAN1 à esquerda, CAN2 à direita).
-- Ao ativar, os painéis são preenchidos com as mensagens **já recebidas**
-  daquele canal, preservando Count, Period, FD e BRS.
-- Frames ao vivo continuam entrando apenas no painel do canal de origem.
-- Ao trocar para Tracer, o split-screen é desativado; ao voltar para Monitor,
-  ele é restaurado nos mesmos canais.
-- A troca de modo popula apenas as tabelas visíveis, sem repopular a tabela
-  principal escondida.
+- Available **only in Monitor mode**.
+- Creates two panes, one per channel (e.g. CAN1 on the left, CAN2 on the right).
+- When enabled, the panes are filled with the messages **already received** on
+  that channel, preserving Count, Period, FD and BRS.
+- Live frames keep arriving only in the pane of their source channel.
+- Switching to Tracer disables split-screen; switching back to Monitor restores
+  it on the same channels.
+- The mode switch populates only the visible tables, without repopulating the
+  hidden main table.
 
 ---
 
@@ -89,121 +90,118 @@ a configuração atual dos buses, não a usada na gravação.
 
 ### Play All
 
-- Envia todos os frames do buffer de playback (log carregado ou gravação).
-- Respeita os timestamps originais (delays entre frames).
-- Carregar um log com **File → Load Tracer Log...** já habilita o Play All,
-  mesmo sem uma sessão de gravação anterior.
-- Se o log tiver frames FD, as interfaces precisam estar com **FD ligado** e o
-  **mesmo data bitrate**; caso contrário o playback falha nos primeiros FD e
-  aborta após 5 falhas consecutivas.
-- O envio usa timeout de 0,2 s por frame.
+- Sends every frame in the playback buffer (loaded log or recording).
+- Respects the original timestamps (delays between frames).
+- Loading a log with **File → Load Tracer Log...** already enables Play All,
+  even without a previous recording session.
+- If the log contains FD frames, the interfaces must have **FD enabled** and the
+  **same data bitrate**; otherwise playback fails on the first FD frames and
+  aborts after 5 consecutive failures.
+- Sending uses a 0.2 s timeout per frame.
 
 ### Play Selected
 
-- Envia apenas as linhas selecionadas.
-- **Não** respeita os timestamps; usa um pacing fixo de 10 ms por frame
+- Sends only the selected rows.
+- Does **not** respect timestamps; it uses a fixed 10 ms pacing per frame
   (~100 frames/s).
 
-### Atualizações de interface
+### UI updates
 
-O playback roda em uma thread separada. As atualizações de UI são enviadas por
-sinais enfileirados para a thread gráfica e limitadas a **20 Hz**:
+Playback runs on a separate thread. UI updates are sent through queued signals
+to the GUI thread and throttled to **20 Hz**:
 
-- o label de progresso (`Playing X/N`) e o destaque da linha não são
-  atualizados a cada frame;
-- no split-screen o destaque de linha é omitido (as tabelas são agrupadas por
-  ID, não cronológicas);
-- isso evita warnings de `QBasicTimer` e travamentos em logs grandes.
+- the progress label (`Playing X/N`) and the row highlight are not updated on
+  every frame;
+- in split-screen the row highlight is omitted (the tables are grouped by ID,
+  not chronological);
+- this avoids `QBasicTimer` warnings and freezes on large logs.
 
 ---
 
-## 5. Massa de teste de 20.000 frames
+## 5. 20,000-frame test data set
 
-Arquivos gerados em:
+Files generated under:
 
 ```text
 ~/CAN Analyzer/saves/traces/
-├── two_bus_20k_fd.json      # 20.000 frames (recomendado)
-├── two_bus_20k_fd.csv       # mesma massa em CSV
-├── two_bus_15s_fd.json      # 7.695 frames, 15 s
+├── two_bus_20k_fd.json      # 20,000 frames (recommended)
+├── two_bus_20k_fd.csv       # same data set as CSV
+├── two_bus_15s_fd.json      # 7,695 frames, 15 s
 ├── two_bus_15s_fd.csv
-├── gerar_massa_two_bus.py   # gerador da versão de 15 s
+├── gerar_massa_two_bus.py   # generator for the 15 s version
 └── LEIA-ME_two_bus.txt
 ```
 
-Distribuição da massa de 20.000:
+Distribution of the 20,000-frame set:
 
-| Item | Valor |
+| Item | Value |
 |---|---:|
-| Frames | 20.000 |
-| Duração | ~15 s |
-| CAN1 | 9.978 |
-| CAN2 | 10.022 |
-| Clássicos | 12.380 |
-| FD com BRS | 7.350 |
-| FD sem BRS | 255 |
-| IDs estendidos (29-bit) | 60 |
+| Frames | 20,000 |
+| Duration | ~15 s |
+| CAN1 | 9,978 |
+| CAN2 | 10,022 |
+| Classical | 12,380 |
+| FD with BRS | 7,350 |
+| FD without BRS | 255 |
+| Extended IDs (29-bit) | 60 |
 | RTR | 15 |
-| IDs únicos (ID + barramento) | 21 |
-| Payloads FD | 8, 12, 16, 24, 32, 48 e 64 bytes |
+| Unique IDs (ID + bus) | 21 |
+| FD payloads | 8, 12, 16, 24, 32, 48 and 64 bytes |
 
-Cobre períodos de 5, 10, 20, 50, 100, 200, 500 e 1000 ms, IDs estendidos, um
-RTR (`0x7DF`) e FD curto (8 bytes) com e sem BRS.
+It covers periods of 5, 10, 20, 50, 100, 200, 500 and 1000 ms, extended IDs,
+one RTR (`0x7DF`) and short FD (8 bytes) with and without BRS.
 
-### Como carregar
+### How to load
 
 1. **File → Load Tracer Log...**
-2. Selecione `two_bus_20k_fd.json`.
-3. O app muda para o modo Tracer e mostra as 20.000 linhas.
-4. Clique em **Tracer/Monitor** para ver o agrupamento (27 linhas, pois cada
-   ID aparece em um único formato).
-5. Ative o split-screen para separar CAN1/CAN2.
+2. Select `two_bus_20k_fd.json`.
+3. The app switches to Tracer mode and shows the 20,000 rows.
+4. Click **Tracer/Monitor** to see the grouping (27 rows, because each ID
+   appears in a single format).
+5. Enable split-screen to separate CAN1/CAN2.
 
-### Como transmitir de verdade
+### How to actually transmit
 
-1. Conecte as duas interfaces.
-2. Deixe as duas em **modo Normal** (Listen Only desligado) e com ACK.
-3. Ligue **FD** nas duas e use o **mesmo data bitrate** (ex.: 2 Mbit/s no
+1. Connect both interfaces.
+2. Leave both in **Normal mode** (Listen Only off) and with ACK.
+3. Enable **FD** on both and use the **same data bitrate** (e.g. 2 Mbit/s on
    SocketCAN).
-4. Mantenha os nomes dos buses como `CAN1` e `CAN2` (é o `source` do arquivo).
-5. Com o log carregado, clique em **▶ Play All**.
+4. Keep the bus names as `CAN1` and `CAN2` (that is the file's `source`).
+5. With the log loaded, click **▶ Play All**.
 
-O limite do Tracer é 20.000 linhas (Settings → Performance). Frames recebidos
-ao vivo durante o playback empurram as linhas mais antigas para fora. Aumente o
-limite se quiser manter tudo.
+The Tracer limit is 20,000 rows (Settings → Performance). Frames received live
+during playback push the oldest rows out. Increase the limit to keep everything.
 
-### Tempos medidos (headless)
+### Measured timings (headless)
 
-| Etapa | Tempo |
+| Step | Time |
 |---|---:|
-| Carregar JSON (20.000) | ~123 ms |
-| Inserir 20.000 linhas no Tracer | ~946 ms |
-| Popular Monitor (27 grupos) | ~200 ms |
-| Popular split-screen (27 + 27) | ~70 ms |
+| Load JSON (20,000) | ~123 ms |
+| Insert 20,000 rows into Tracer | ~946 ms |
+| Populate Monitor (27 groups) | ~200 ms |
+| Populate split-screen (27 + 27) | ~70 ms |
 
 ---
 
-## 6. Validação
+## 6. Validation
 
-- Suíte automatizada: **192 testes** passando (`pytest`).
-- Validação com hardware real (CANable 2.5 / gs_usb): Play All de 20.000
-  frames, split-screen aberto, troca Tracer ↔ Monitor durante o playback.
-- Maior bloqueio do event loop durante a troca de modo: **~0,93 s** (inserção
-  das 20.000 linhas do Tracer). Não é travamento; é a montagem da tabela.
-- Sem avisos de `QBasicTimer` após a correção.
-
-Relatório detalhado da sessão:
-[`docs/reports/2026-12-02-monitor-split-playback.md`](reports/2026-12-02-monitor-split-playback.md).
+- Automated suite: **209 tests** passing (`pytest`).
+- Validated with real hardware (CANable 2.5 / gs_usb): Play All of 20,000
+  frames, split-screen open, Tracer ↔ Monitor switch during playback.
+- Largest event-loop block during the mode switch: **~0.93 s** (inserting the
+  20,000 Tracer rows). That is not a freeze; it is the table being built.
+- No `QBasicTimer` warnings after the fix.
 
 ---
 
-## 7. Limitações conhecidas
+## 7. Known limitations
 
-- **Bitrate não é gravado no log.** O Monitor não mostra velocidade; se for
-  adicionado no futuro, usará a configuração atual do bus.
-- **Mesmo ID nas duas interfaces:** com os dois canais no mesmo barramento
-  físico, o playback de um frame pode ser recebido pelo outro canal. O Monitor
-  mostra uma linha por interface (Source diferente), o que é esperado.
-- **Split-screen só no Monitor.** O Tracer é sempre cronológico e em tela
-  cheia.
-- **Playback de FD** exige FD habilitado e data bitrate igual nas interfaces.
+- **Bitrate is not recorded in the log.** The Monitor does not show speed; if
+  added in the future, it will use the bus's current configuration.
+- **Same ID on both interfaces:** with both channels on the same physical bus,
+  a played-back frame can be received by the other channel. The Monitor shows
+  one row per interface (different Source), which is expected.
+- **Split-screen is Monitor-only.** Tracer is always chronological and
+  full-screen.
+- **FD playback** requires FD enabled and the same data bitrate on the
+  interfaces.

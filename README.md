@@ -298,7 +298,6 @@ can-bus-analyzer/
 │   ├── INTERNATIONALIZATION.md # Adding and editing translations
 │   ├── RELEASE_MANUAL.md       # How to create a release manually on GitHub
 │   ├── TOOLS.md                # Overview of tools and scripts
-│   ├── reports/                # Validation reports (gs_usb / CAN FD)
 │   ├── ftcan/                  # FTCAN protocol documentation
 │   │   └── README.md           # Complete FTCAN 2.0 specification
 │   └── decoders/               # Protocol decoder documentation
@@ -389,6 +388,33 @@ can-bus-analyzer/
 - SocketCAN (Linux)
 - Virtual CAN (vcan) for testing
 
+### Tested and recommended boards
+
+Concrete boards used with the application. **Validated** means it was used in
+this project's own hardware runs; the **SLCAN** entries connect through the
+generic USB-serial backend and are Classical CAN only (no FD).
+
+| Board | Connection | CAN FD | Status |
+|-------|------------|:------:|--------|
+| **can-module USBCANFD DUAL** (STM32G473) — [can-module.com](https://can-module.com/) | `gs_usb`/candle on macOS, SocketCAN on Linux | ✅ up to 8 Mbit/s with BRS | **Validated by us** on macOS and Linux |
+| **USBtin** — [fischl.de/usbtin](https://www.fischl.de/usbtin/) | SLCAN over USB CDC | — | Supported via SLCAN |
+| **Arduino + MCP2515** | SLCAN, sketch in [`tools/arduino`](tools/arduino/README.md) | — | Supported via SLCAN |
+| **ESP32** (TWAI or MCP2515) | SLCAN firmware over USB serial | — | Supported via SLCAN |
+
+The **USBCANFD DUAL** was donated by
+[can-module.com](https://can-module.com/) for the gs_usb / CAN FD work (listed
+at US$25 at the time of writing) and is the board behind the macOS and Linux
+validation: dual channel, 64-byte FD frames with BRS, 20,000 frames per data
+rate with **0 lost and 0 corrupted**. It ships with candleLight 2.5 /
+CANnectivity FD / SLCAN 2.5 firmware, so it appears as `canN` on Linux and as
+`<serial>:<index>` on macOS. See the gs_usb section below for setup and the
+2 Mbit/s firmware caveat. Thanks to the can-module team for the hardware.
+
+Other boards speaking the same protocols (CANable 1.x/2.x clones, generic
+USBtin clones, any SLCAN adapter) work the same way. If you have a board that
+is not listed, open an issue with the VID:PID and firmware and we will add it
+once it is confirmed.
+
 ### USB / Serial Device Detection (Cross-Platform)
 
 The application includes **automatic device detection** on all supported OSes:
@@ -443,11 +469,7 @@ On the CANable 2.5 firmware used for validation with the **candle backend on
 macOS**, 1, 4, 5 and 8 Mbit/s data phases ran clean. **2 Mbit/s produced bit
 errors and rebooted the adapter** (FW 38.3.4), so candle keeps 1/4/5/8. On
 **Linux the kernel owns the FD timing** and 2 Mbit/s completed 20,000 frames
-with 0 lost and 0 errors, so SocketCAN offers 1/2/4/5/8. Validation reports:
-[`docs/reports/2026-11-26-gs_usb-can-fd.md`](docs/reports/2026-11-26-gs_usb-can-fd.md)
-(macOS) and
-[`docs/reports/2026-12-02-monitor-split-playback.md`](docs/reports/2026-12-02-monitor-split-playback.md)
-(Linux/Monitor).
+with 0 lost and 0 errors, so SocketCAN offers 1/2/4/5/8.
 
 ### SocketCAN on Linux (interface state)
 
@@ -781,15 +803,7 @@ On **macOS**, the modifier is shown and works as **Command (⌘)**. Shortcuts ar
 | [docs/MONITOR_AND_PLAYBACK.md](docs/MONITOR_AND_PLAYBACK.md) | **Monitor & Tracer** — FD/BRS columns, Monitor grouping, split-screen, playback, 20k test trace |
 | [docs/RELEASE_MANUAL.md](docs/RELEASE_MANUAL.md) | How to create a release manually on GitHub |
 | [docs/TESTING.md](docs/TESTING.md) | Test suite: headless Qt, virtual CAN, scaling guards, load benchmark |
-| [docs/TESTING_LINUX.md](docs/TESTING_LINUX.md) | Linux validation: gs_usb, SocketCAN, CAN FD, 2 Mbit/s and UI checks |
 | [docs/TOOLS.md](docs/TOOLS.md) | Overview of tools and scripts in the repository |
-
-### Validation Reports
-
-| Document | Description |
-|----------|-------------|
-| [docs/reports/2026-11-26-gs_usb-can-fd.md](docs/reports/2026-11-26-gs_usb-can-fd.md) | macOS: gs_usb/candleLight, CAN FD 20k-frame stress per data bitrate |
-| [docs/reports/2026-12-02-monitor-split-playback.md](docs/reports/2026-12-02-monitor-split-playback.md) | Linux: Monitor grouping, split-screen and playback fixes with 20k frames |
 
 ### Protocol Documentation
 
