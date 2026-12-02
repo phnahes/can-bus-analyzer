@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **vcan support on Linux**: interface discovery no longer runs `ip link show type can` (which hides vcan links), and bringing a vcan link up uses a plain `ip link set dev vcanN up` instead of the invalid `type can bitrate …` form
 - **SocketCAN control modes**: `ctrlmode` values are compared case-insensitively, so real iproute2 output (`LISTEN-ONLY`, `FD`) is detected instead of silently reported as disabled
 - **Stale listen-only link on bring-up**: the kernel keeps `ctrlmode` across bitrate changes, so a link left in listen-only kept discarding TX even when the config asked for normal mode. Bring-up now appends `listen-only off` in that case, and the suggested command/dialog carries the same flag
+- **CAN FD bring-up on SocketCAN**: a link already up as Classical CAN is now upgraded to FD when *Bring interface up on connect* is enabled; without it the setup dialog offers the `dbitrate … fd on` command. Previously the check failed before any reconfiguration was attempted
 
 ---
 

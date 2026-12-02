@@ -274,19 +274,9 @@ class CANBusInstance:
                 ),
             )
 
-        if wanted_fd and not link.fd:
-            raise InterfaceDownError(
-                channel,
-                command=command,
-                reason="not configured for CAN FD",
-                detail=f"{channel}: CAN FD requested but the link is not FD ({link.summary})",
-            )
+        needs_fd_setup = bool(wanted_fd and not link.fd)
 
-        needs_setup = (
-            (not link.up)
-            or (wanted_fd and not link.fd)
-            or clear_listen_only
-        )
+        needs_setup = (not link.up) or needs_fd_setup or clear_listen_only
 
         self.link_listen_only = link.listen_only
 
@@ -307,7 +297,13 @@ class CANBusInstance:
             return
 
         if not self.config.bring_up:
-            if clear_listen_only:
+            if needs_fd_setup:
+                detail = (
+                    f"{channel} is {link.summary} but CAN FD was requested. "
+                    f"Enable 'Bring interface up on connect' or run the command "
+                    f"manually."
+                )
+            elif clear_listen_only:
                 detail = (
                     f"{channel} is {link.summary} but this bus is configured to "
                     f"transmit; listen-only must be turned off. Enable 'Bring "
@@ -321,7 +317,11 @@ class CANBusInstance:
             raise InterfaceDownError(
                 channel,
                 command=command,
-                reason="down" if not link.up else "not configured as requested",
+                reason=(
+                    "down" if not link.up
+                    else "not configured for CAN FD" if needs_fd_setup
+                    else "not configured as requested"
+                ),
                 detail=detail,
                 clear_listen_only=clear_listen_only,
             )

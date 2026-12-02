@@ -276,6 +276,47 @@ def test_fd_requested_but_link_not_fd_raises(monkeypatch, linux):
         instance._prepare_socketcan()
 
     assert "CAN FD" in str(excinfo.value)
+    assert "dbitrate 5000000" in excinfo.value.command
+    assert "fd on" in excinfo.value.command
+
+
+def test_fd_is_enabled_on_bring_up(monkeypatch, linux):
+    calls = {}
+    links = [
+        CanLink(name="can2", up=True, bitrate=500000, fd=False),
+        CanLink(name="can2", up=True, bitrate=500000, dbitrate=5000000, fd=True),
+    ]
+
+    def fake_get_link(name, use_cache=True):
+        return links.pop(0) if links else CanLink(
+            name="can2", up=True, bitrate=500000, dbitrate=5000000, fd=True
+        )
+
+    def fake_bring_up(name, bitrate, dbitrate=None, fd=False, listen_only=False,
+                      clear_listen_only=False):
+        calls.update(
+            name=name,
+            fd=fd,
+            dbitrate=dbitrate,
+            clear_listen_only=clear_listen_only,
+        )
+        return True, "", ["ip", "link", "set", "dev", name, "up"]
+
+    monkeypatch.setattr(cbm, "get_link", fake_get_link)
+    monkeypatch.setattr(cbm, "bring_up", fake_bring_up)
+
+    instance = make_instance(
+        channel="can2", fd=True, dbitrate=5000000, listen_only=False, bring_up=True
+    )
+    instance._prepare_socketcan()
+
+    assert calls == {
+        "name": "can2",
+        "fd": True,
+        "dbitrate": 5000000,
+        "clear_listen_only": False,
+    }
+    assert instance.actual_bitrate == 500000
 
 
 def test_stale_link_listen_only_without_bring_up_raises_with_off_command(
