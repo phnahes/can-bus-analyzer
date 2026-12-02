@@ -169,3 +169,59 @@ def test_baudrate_label_becomes_nominal_bitrate_in_fd(qapp):
 
     widget.fd_check.setChecked(True)
     assert widget.baudrate_label.text() == "Nominal bitrate:"
+
+
+def _dbitrates(widget):
+    combo = widget.dbitrate_combo
+    return [combo.itemText(i) for i in range(combo.count())]
+
+
+def test_socketcan_offers_two_mbit_data_bitrate(qapp):
+    dialog = _dialog_with_channel(qapp, "can0")
+    widget = dialog.can_bus_widgets[0]
+
+    assert "2 Mbit/s" in _dbitrates(widget)
+    assert "SocketCAN" in widget.dbitrate_combo.toolTip()
+
+
+def test_candle_does_not_offer_two_mbit_data_bitrate(qapp):
+    dialog = _dialog_with_channel(qapp, "2088339B413250013:0")
+    widget = dialog.can_bus_widgets[0]
+
+    assert "2 Mbit/s" not in _dbitrates(widget)
+    assert "crashes" in widget.dbitrate_combo.toolTip()
+
+
+def test_legacy_two_mbit_candle_config_is_preserved(qapp):
+    config = {
+        "language": "en",
+        "can_buses": [
+            {
+                "name": "CAN1",
+                "channel": "2088339B413250013:0",
+                "baudrate": 500000,
+                "listen_only": False,
+                "fd": True,
+                "dbitrate": 2_000_000,
+            }
+        ],
+    }
+    dialog = SettingsDialog(parent=None, config=config, usb_monitor=None)
+    widget = dialog.can_bus_widgets[0]
+
+    assert widget.dbitrate_combo.currentText() == "2 Mbit/s"
+    assert dialog.get_config()["can_buses"][0]["dbitrate"] == 2_000_000
+
+
+def test_switching_to_candle_drops_two_mbit_selection(qapp):
+    dialog = _dialog_with_channel(qapp, "can0")
+    widget = dialog.can_bus_widgets[0]
+
+    widget.dbitrate_combo.setCurrentText("2 Mbit/s")
+    widget.channel_input.setCurrentText("2088339B413250013:0")
+
+    assert "2 Mbit/s" not in _dbitrates(widget)
+    assert widget.dbitrate_combo.currentText() == "5 Mbit/s"
+
+    widget.channel_input.setCurrentText("can0")
+    assert "2 Mbit/s" in _dbitrates(widget)

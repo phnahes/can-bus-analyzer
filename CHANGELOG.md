@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Settings no longer drop `fd`, `dbitrate` or a manually chosen interface when saving the CAN bus list
 - Settings shows the detected driver per bus (SocketCAN, SLCAN or gs_usb/candle) and disables the fields that do not apply: COM Baudrate/RTS HS outside SLCAN, link bring-up outside SocketCAN, and CAN FD on SLCAN
 - With **CAN FD** ticked, the classic bitrate field is labelled **Nominal bitrate** (it is the arbitration rate); the label returns to **Baudrate** for classical CAN
-- CAN FD data-bitrate presets are **1/4/5/8 Mbit/s**. 2 Mbit/s was removed from the defaults because it produced bit errors and rebooted the validated CANable 2.5 (FW 38.3.4); existing configs that already contain it are preserved with a warning tooltip
+- CAN FD data-bitrate presets are now **driver-aware**: SocketCAN (Linux) offers **1/2/4/5/8 Mbit/s** (2 Mbit/s was validated on the gs_usb Linux path with 20,000 frames, 0 errors), while the native gs_usb/candle backend keeps **1/4/5/8 Mbit/s** because 2 Mbit/s produced bit errors and rebooted the validated CANable 2.5 (FW 38.3.4) on macOS. Existing candle configs that already contain 2 Mbit/s are preserved with a warning tooltip
 - Playback stops itself after 5 consecutive send failures (bus-off, missing ACK, Listen Only peer) instead of blocking on every frame, and is stopped automatically on disconnect; the per-send timeout is 0.2 s instead of python-can's 1 s default
 
 ### Fixed

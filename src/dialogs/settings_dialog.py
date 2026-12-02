@@ -40,6 +40,23 @@ DRIVER_LABELS = {
     'slcan': 'SLCAN (USB-serial / COM)',
 }
 
+#: CAN FD data-phase presets. 2 Mbit/s is validated on Linux SocketCAN but
+#: crashes the CANable 2.5 firmware used by the native candle backend, so it
+#: is only offered for SocketCAN.
+FD_DATA_BITRATES = ("1 Mbit/s", "4 Mbit/s", "5 Mbit/s", "8 Mbit/s")
+FD_DATA_BITRATES_SOCKETCAN = ("1 Mbit/s", "2 Mbit/s", "4 Mbit/s", "5 Mbit/s", "8 Mbit/s")
+FD_DATA_BITRATE_DEFAULT = "5 Mbit/s"
+FD_DATA_BITRATE_TOOLTIPS = {
+    'socketcan': (
+        "CAN FD data phase. 1/2/4/5/8 Mbit/s validated on Linux SocketCAN "
+        "with a gs_usb adapter."
+    ),
+    'candle': (
+        "CAN FD data phase. 5 Mbit/s is the safe default; 2 Mbit/s is not "
+        "offered because it crashes the CANable 2.5 firmware."
+    ),
+}
+
 
 class SettingsDialog(QDialog):
     """Connection settings dialog"""
@@ -383,18 +400,17 @@ class SettingsDialog(QDialog):
 
         fd_row.addWidget(QLabel(t('multican_data_bitrate') + ":"))
         dbitrate_combo = QComboBox()
-        # 2 Mbit/s is deliberately absent: it caused bit errors and a firmware
-        # reboot on CANable 2.5 FW 38.3.4 during validation.
-        dbitrate_combo.addItems(["1 Mbit/s", "4 Mbit/s", "5 Mbit/s", "8 Mbit/s"])
-        dbitrate_combo.setToolTip(
-            "CAN FD data phase. 5 Mbit/s is the safe default; 2 Mbit/s is "
-            "known to crash the CANable 2.5 firmware."
-        )
+        # Presets are driver-aware (see _update_dbitrate_presets): SocketCAN
+        # offers 2 Mbit/s, the candle backend does not.
+        dbitrate_combo.addItems(FD_DATA_BITRATES)
         dbitrate = int(bus_config.get('dbitrate', 0) or 5_000_000)
         dbitrate_text = f"{dbitrate // 1_000_000} Mbit/s"
         if dbitrate_combo.findText(dbitrate_text) < 0:
             dbitrate_combo.addItem(dbitrate_text)
         dbitrate_combo.setCurrentText(dbitrate_text)
+        # Remember the configured value so a legacy 2 Mbit/s candle config is
+        # preserved when the presets are rebuilt for its driver.
+        bus_widget._configured_dbitrate = dbitrate_text
         dbitrate_combo.setMaximumWidth(110)
         dbitrate_combo.setEnabled(fd_check.isChecked())
         fd_check.stateChanged.connect(
@@ -498,6 +514,41 @@ class SettingsDialog(QDialog):
         bus_widget.fd_check.setEnabled(is_fd_capable)
         if not is_fd_capable and bus_widget.fd_check.isChecked():
             bus_widget.fd_check.setChecked(False)
+
+        self._update_dbitrate_presets(bus_widget, interface)
+
+    def _update_dbitrate_presets(self, bus_widget, interface):
+        """Offer the data bitrates that are safe for the inferred driver.
+
+        SocketCAN delegates FD timing to the kernel and 2 Mbit/s was
+        validated on Linux. The native candle backend talks to the adapter
+        firmware directly, where 2 Mbit/s crashes the CANable 2.5.
+        """
+        combo = bus_widget.dbitrate_combo
+        current = combo.currentText().strip()
+        configured = getattr(bus_widget, '_configured_dbitrate', current)
+
+        presets = list(
+            FD_DATA_BITRATES_SOCKETCAN if interface == 'socketcan'
+            else FD_DATA_BITRATES
+        )
+        # Keep a value that came from the saved config (e.g. candle + 2M
+        # written by an older version) so opening/saving does not silently
+        # change the user's bus.
+        if configured and configured not in presets:
+            presets.append(configured)
+
+        if current not in presets:
+            current = FD_DATA_BITRATE_DEFAULT
+
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItems(presets)
+        combo.setCurrentText(current)
+        combo.blockSignals(False)
+        combo.setToolTip(FD_DATA_BITRATE_TOOLTIPS.get(
+            interface, "CAN FD data phase."
+        ))
 
     def _update_baudrate_label(self, bus_widget):
         """In CAN FD the classic field is the arbitration (nominal) rate."""
