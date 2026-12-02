@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With **CAN FD** ticked, the classic bitrate field is labelled **Nominal bitrate** (it is the arbitration rate); the label returns to **Baudrate** for classical CAN
 - CAN FD data-bitrate presets are now **driver-aware**: SocketCAN (Linux) offers **1/2/4/5/8 Mbit/s** (2 Mbit/s was validated on the gs_usb Linux path with 20,000 frames, 0 errors), while the native gs_usb/candle backend keeps **1/4/5/8 Mbit/s** because 2 Mbit/s produced bit errors and rebooted the validated CANable 2.5 (FW 38.3.4) on macOS. Existing candle configs that already contain 2 Mbit/s are preserved with a warning tooltip
 - Playback stops itself after 5 consecutive send failures (bus-off, missing ACK, Listen Only peer) instead of blocking on every frame, and is stopped automatically on disconnect; the per-send timeout is 0.2 s instead of python-can's 1 s default
+- **Linux hardware validation**: CAN FD over SocketCAN was validated on a dual-channel gs_usb adapter (20,000 frames at 1 Mbit/s nominal / 5 Mbit/s data with 0 lost and 0 corrupted, plus 2 Mbit/s); the run also found the interface-discovery issues listed under **Fixed**
+- The headless suite grew from 125 to **209 tests**, covering the gs_usb session layer, FD link handling, transmit-list round-trips and per-platform device listing
+- `README` now has a dedicated **CAN FD** section and a **tested and recommended boards** table (can-module USBCANFD DUAL, USBtin, Arduino + MCP2515, CANable, ESP32, other SLCAN adapters and Linux SBCs)
 
 ### Fixed
 - FD payloads longer than 8 bytes are sent as FD frames instead of failing or being truncated

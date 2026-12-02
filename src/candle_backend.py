@@ -17,7 +17,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Iterable, List, Optional
 
-# python-can-candle channels look like "2088339B413250013:0" (serial:index).
+# python-can-candle channels look like "ABC123:0" (serial:index).
 CANDLE_CHANNEL_RE = re.compile(r"^[0-9A-Za-z._-]+:\d+$")
 
 
