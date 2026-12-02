@@ -1049,8 +1049,8 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 
 ## Project Status
 
-**Version**: 1.3.0 (in progress)  
-**Status**: Stable (1.2.5 released)  
+**Version**: 1.3.0  
+**Status**: In development (latest release: 1.2.5)  
 **Last Updated**: December 2026
 
 ### Implemented Features
