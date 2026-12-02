@@ -14,6 +14,11 @@ class PlaybackHandler:
     #: Abort playback after this many consecutive send failures. Without it a
     #: bus-off/ACK-less bus would block for python-can's timeout on every frame.
     MAX_CONSECUTIVE_FAILURES = 5
+
+    #: Minimum interval between worker -> GUI updates. Repainting the table and
+    #: the progress label on every frame flooded the event loop and made the
+    #: interface unresponsive on long traces (worse with split-screen open).
+    UI_UPDATE_INTERVAL_S = 0.05
     
     def __init__(self, 
                  send_callback: Callable[[CANMessage], bool],
@@ -160,6 +165,7 @@ class PlaybackHandler:
             
             # Set pause event initially (not paused)
             self.pause_event.set()
+            last_ui_update = 0.0
             
             for i, msg in enumerate(messages):
                 # Check stop signal
@@ -174,10 +180,6 @@ class PlaybackHandler:
                 if self.stop_event.is_set():
                     self.logger.info(f"Playback stopped by user at {i}/{total}")
                     break
-                
-                # Highlight current message row
-                if self.on_message_highlight:
-                    self.on_message_highlight(i)
                 
                 # Send message
                 try:
@@ -202,9 +204,14 @@ class PlaybackHandler:
                     )
                     break
                 
-                # Update progress
-                if self.on_playback_progress:
-                    self.on_playback_progress(i + 1, total)
+                # Highlight the current row / update progress at a bounded rate.
+                now = time.monotonic()
+                if now - last_ui_update >= self.UI_UPDATE_INTERVAL_S:
+                    last_ui_update = now
+                    if self.on_message_highlight:
+                        self.on_message_highlight(i)
+                    if self.on_playback_progress:
+                        self.on_playback_progress(i + 1, total)
                 
                 # Respect timing if enabled
                 if respect_timing and i < total - 1:

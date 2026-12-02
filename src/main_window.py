@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
     QMessageBox, QSplitter, QGroupBox, QMenu, QDialog,
     QApplication, QSizePolicy
 )
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QFont, QColor, QPalette
 
 from .models import CANMessage
@@ -65,6 +65,16 @@ except ImportError:
 
 class CANAnalyzerWindow(QMainWindow):
     """CAN Analyzer main window"""
+
+    # Playback runs in a worker thread. These signals marshal its UI updates
+    # onto the GUI thread; touching widgets directly from the worker used to
+    # freeze/lock the interface (and emitted QBasicTimer warnings) when large
+    # traces were played, especially with split-screen open.
+    _playback_started = pyqtSignal()
+    _playback_progress = pyqtSignal(int, int)
+    _playback_highlight = pyqtSignal(int)
+    _playback_completed = pyqtSignal()
+    _playback_failed = pyqtSignal(str)
     
     def __init__(self):
         super().__init__()
@@ -125,11 +135,20 @@ class CANAnalyzerWindow(QMainWindow):
             send_callback=self._send_message_for_playback,
             logger=self.logger
         )
-        self.playback_mgr.on_playback_start = self._on_playback_start_ui
-        self.playback_mgr.on_playback_progress = self._on_playback_progress_ui
-        self.playback_mgr.on_playback_complete = self._on_playback_complete_ui
-        self.playback_mgr.on_playback_error = self._on_playback_error_ui
-        self.playback_mgr.on_message_highlight = self.highlight_playback_row
+        # Queue the worker-thread callbacks so widgets are only touched on the
+        # GUI thread.
+        queued = Qt.ConnectionType.QueuedConnection
+        self._playback_started.connect(self._on_playback_start_ui, queued)
+        self._playback_progress.connect(self._on_playback_progress_ui, queued)
+        self._playback_highlight.connect(self.highlight_playback_row, queued)
+        self._playback_completed.connect(self._on_playback_complete_ui, queued)
+        self._playback_failed.connect(self._on_playback_error_ui, queued)
+
+        self.playback_mgr.on_playback_start = self._playback_started.emit
+        self.playback_mgr.on_playback_progress = self._playback_progress.emit
+        self.playback_mgr.on_playback_complete = self._playback_completed.emit
+        self.playback_mgr.on_playback_error = self._playback_failed.emit
+        self.playback_mgr.on_message_highlight = self._playback_highlight.emit
         
         self.recording_mgr = RecordingHandler(logger=self.logger)
         self.recording_mgr.on_recording_start = self._on_recording_start_ui
@@ -1620,6 +1639,13 @@ class CANAnalyzerWindow(QMainWindow):
     def highlight_playback_row(self, row: int):
         """Highlight current row during playback"""
         try:
+            # Ignore highlights that were still queued when playback ended.
+            if not getattr(self, 'playback_active', False):
+                return
+            # Split-screen shows grouped Monitor rows, not the chronological
+            # trace, so there is no matching row to scroll to.
+            if getattr(self, 'split_screen_mode', False):
+                return
             if self.current_playback_row >= 0 and self.current_playback_row < self.receive_table.rowCount():
                 for col in range(self.receive_table.columnCount()):
                     item = self.receive_table.item(self.current_playback_row, col)
@@ -2414,7 +2440,7 @@ class CANAnalyzerWindow(QMainWindow):
             self._setup_single_screen_view()
             self.show_notification("Split-screen disabled", 3000)
     
-    def _setup_split_screen_view(self):
+    def _setup_split_screen_view(self, reload: bool = True):
         """Setup split-screen view with two tables"""
         self.receive_table_left, self.receive_table_right = self.split_screen_mgr.setup_view(
             self.receive_container_layout,
@@ -2423,9 +2449,10 @@ class CANAnalyzerWindow(QMainWindow):
         
         self.receive_group.setTitle(f"Receive (Monitor) - Split: {self.split_screen_left_channel} | {self.split_screen_right_channel}")
         
-        self._reload_messages_split_screen()
+        if reload:
+            self._reload_messages_split_screen()
     
-    def _setup_single_screen_view(self):
+    def _setup_single_screen_view(self, reload: bool = True):
         """Restore single screen view"""
         self.split_screen_mgr.teardown_view(self.receive_container_layout, self.receive_table)
         
@@ -2435,7 +2462,8 @@ class CANAnalyzerWindow(QMainWindow):
         mode_text = "Tracer" if self.tracer_mode else "Monitor"
         self.receive_group.setTitle(f"Receive ({mode_text})")
         
-        self._reload_all_messages()
+        if reload:
+            self._reload_all_messages()
         
         self.logger.info("Single screen view restored")
     
@@ -2478,7 +2506,9 @@ class CANAnalyzerWindow(QMainWindow):
                 self.receive_table_mgr.add_batch_tracer(self.receive_table_left, left)
                 self.receive_table_mgr.add_batch_tracer(self.receive_table_right, right)
             else:
-                pass  # Will be handled by normal monitor logic
+                # Monitor mode: group the existing frames into each pane,
+                # otherwise enabling split-screen empties both tables.
+                self.tracer_mode_mgr.populate_monitor_split()
         finally:
             for table in tables:
                 table.setUpdatesEnabled(True)
@@ -2499,8 +2529,9 @@ class CANAnalyzerWindow(QMainWindow):
                     self.add_message_tracer_mode(msg, highlight=False)
                 self.receive_table_mgr.end_batch()
             else:
-                for msg in self.received_messages:
-                    self.add_message_monitor_mode(msg, highlight=False)
+                # Grouped rebuild: much cheaper than one add_message_monitor
+                # call per frame when a long trace/session is loaded.
+                self.tracer_mode_mgr._populate_monitor_mode()
         finally:
             table.setUpdatesEnabled(True)
     

@@ -77,3 +77,28 @@ def test_exception_in_send_counts_as_failure():
     handler.play_all(_messages(10), respect_timing=False)
     assert event.wait(timeout=2.0) is True
     assert len(sent) == handler.MAX_CONSECUTIVE_FAILURES
+
+
+def test_playback_updates_ui_at_a_bounded_rate(monkeypatch):
+    """The worker must not touch the GUI once per frame."""
+    # Drop the inter-frame delay so this test measures the UI throttling, not
+    # the 10 ms pacing.
+    monkeypatch.setattr("src.handlers.playback_handler.time.sleep", lambda _s: None)
+    done = threading.Event()
+    progress = []
+    highlights = []
+
+    def send(msg):
+        return True
+
+    handler = PlaybackHandler(send_callback=send, logger=_Logger())
+    handler.on_playback_complete = lambda: done.set()
+    handler.on_playback_progress = lambda current, total: progress.append(current)
+    handler.on_message_highlight = highlights.append
+
+    count = 500
+    handler.play_all(_messages(count), respect_timing=False)
+    assert done.wait(timeout=5.0) is True
+
+    assert 1 <= len(progress) < count
+    assert len(highlights) == len(progress)

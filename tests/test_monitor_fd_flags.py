@@ -26,6 +26,40 @@ def test_populate_monitor_mode_keeps_fd_and_brs(make_table, make_msg):
     assert table.item(rows["0x100"], 10).text() == ""
 
 
+def test_populate_monitor_split_fills_both_tables(make_table, make_msg, colors):
+    from PyQt6.QtWidgets import QTableWidget
+
+    left, manager, _, parent = make_table()
+    right = QTableWidget()
+    manager.setup_table(right, tracer_mode=False)
+    parent.logger = logging.getLogger("test-monitor")
+    parent.split_screen_left_channel = "CAN1"
+    parent.split_screen_right_channel = "CAN2"
+    parent.receive_table_left = left
+    parent.receive_table_right = right
+    parent.received_messages = [
+        make_msg(can_id=0x100, source="CAN1"),
+        make_msg(can_id=0x200, source="CAN1", data=bytes(16), is_fd=True,
+                 bitrate_switch=True),
+        make_msg(can_id=0x100, source="CAN2"),
+        make_msg(can_id=0x300, source="CAN3"),  # other bus: counted, not shown
+    ]
+
+    TracerModeManager(parent).populate_monitor_split()
+
+    assert left.rowCount() == 2
+    assert right.rowCount() == 1
+    assert [left.item(r, 3).text() for r in range(2)] == ["0x100", "0x200"]
+    assert left.item(1, 9).text() == "✓"
+    assert left.item(1, 10).text() == "✓"
+    assert sum(parent.message_counters.values()) == 4
+
+    # The rebuilt index must let live frames update the existing pane rows.
+    manager.add_message_monitor(left, make_msg(can_id=0x100, source="CAN1"), colors)
+    assert left.rowCount() == 2
+    assert left.item(0, 1).text() == "2"
+
+
 def test_populate_monitor_mode_uses_frame_format_as_group(make_table, make_msg, colors):
     table, manager, _, parent = make_table()
     parent.logger = logging.getLogger("test-monitor")
