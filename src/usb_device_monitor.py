@@ -9,6 +9,11 @@ import glob
 import threading
 import time
 from typing import List, Dict, Optional, Callable
+from .candle_backend import (
+    find_channel as find_candle_channel,
+    is_candle_channel,
+    list_channels as list_candle_channels,
+)
 from .logger import get_logger
 
 
@@ -27,6 +32,29 @@ def _is_serial_port_path(path: str) -> bool:
     if name.startswith("ttyACM") or name.startswith("ttyUSB"):
         return True  # Linux USB serial
     return False
+
+
+def socketcan_usb_description(name: str) -> str:
+    """Return ``Product · Serial`` for the USB adapter behind a canN link.
+
+    On Linux the gs_usb kernel driver exposes the adapter as a SocketCAN
+    interface, so the ``<serial>:<index>`` name used by libusb is not available.
+    Read the USB parent in sysfs to keep showing the hardware identity in the
+    device list. Returns an empty string for vcan, non-USB links or when sysfs
+    is unavailable.
+    """
+    device = os.path.realpath(f"/sys/class/net/{name}/device")
+    usb_dir = os.path.dirname(device)
+
+    def read(attribute: str) -> str:
+        try:
+            with open(os.path.join(usb_dir, attribute), encoding="utf-8") as fh:
+                return fh.read().strip()
+        except OSError:
+            return ""
+
+    parts = [part for part in (read("product"), read("serial")) if part]
+    return " · ".join(parts)
 
 
 class USBDeviceInfo:
@@ -91,6 +119,42 @@ class USBDeviceMonitor:
         self.on_device_disconnected: Optional[Callable[[USBDeviceInfo], None]] = None
         
     def get_available_devices(self) -> List[USBDeviceInfo]:
+        """
+        Return list of available USB/Serial and gs_usb (candle) channels.
+        """
+        devices = self.get_serial_devices()
+        devices.extend(self.get_candle_devices())
+        return devices
+
+    def get_candle_devices(self) -> List[USBDeviceInfo]:
+        """List gs_usb channels as selectable devices (macOS/Windows).
+
+        On Linux the ``gs_usb`` kernel driver owns the adapter and exposes it
+        as a SocketCAN interface. libusb cannot open a device the kernel has
+        claimed, so listing candle channels there would only offer connections
+        that always fail with ``Cannot open device``; the canN entry is the way
+        in.
+        """
+        if sys.platform.startswith("linux"):
+            self.logger.debug(
+                "Skipping gs_usb/candle channels on Linux: the gs_usb driver "
+                "exposes them as SocketCAN interfaces"
+            )
+            return []
+
+        devices: List[USBDeviceInfo] = []
+        for channel in list_candle_channels():
+            devices.append(
+                USBDeviceInfo(
+                    channel.channel,
+                    name=channel.label,
+                    description=channel.description,
+                )
+            )
+            self.logger.debug(f"Found device (candle): {devices[-1]}")
+        return devices
+
+    def get_serial_devices(self) -> List[USBDeviceInfo]:
         """
         Return list of available USB/Serial devices.
         Uses pyserial's list_ports on all platforms when available.
@@ -234,6 +298,8 @@ class USBDeviceMonitor:
         Returns:
             True se o dispositivo está disponível
         """
+        if is_candle_channel(device_path):
+            return find_candle_channel(device_path) is not None
         return os.path.exists(device_path) and os.access(device_path, os.R_OK | os.W_OK)
     
     def get_device_info(self, device_path: str) -> Optional[USBDeviceInfo]:
@@ -248,7 +314,12 @@ class USBDeviceMonitor:
         """
         if device_path in self.known_devices:
             return self.known_devices[device_path]
-        
+
+        if is_candle_channel(device_path):
+            channel = find_candle_channel(device_path)
+            return USBDeviceInfo(channel.channel, name=channel.label,
+                                 description=channel.description) if channel else None
+
         # Try to create info for unknown device
         if os.path.exists(device_path):
             return USBDeviceInfo(device_path)

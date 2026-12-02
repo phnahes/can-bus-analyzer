@@ -3,6 +3,7 @@ Settings Dialog - Connection settings
 """
 
 import sys
+import os
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QComboBox, QCheckBox, QDialogButtonBox, QPushButton,
@@ -15,9 +16,48 @@ from ..config import DEFAULT_CHANNEL
 from ..i18n import get_i18n, t
 from ..theme import get_adaptive_colors
 from ..baudrate_detect_dialog import BaudrateDetectDialog
+from ..candle_backend import is_candle_channel, list_channels as list_candle_channels
 from ..storage_paths import get_default_saves_root_dir
+from ..usb_device_monitor import USBDeviceInfo, socketcan_usb_description
 
 from .usb_device_dialog import USBDeviceSelectionDialog
+
+
+def detect_interface(channel: str) -> str:
+    """Infer the backend from the device name (single source for the dialog)."""
+    channel = str(channel)
+    if is_candle_channel(channel):
+        return 'candle'
+    if (channel.startswith('/dev/tty') or channel.startswith('/dev/cu.')
+            or (channel.upper().startswith('COM') and len(channel) >= 4)):
+        return 'slcan'
+    if channel.startswith('can') or channel.startswith('vcan'):
+        return 'socketcan'
+    return 'socketcan'
+
+
+DRIVER_LABELS = {
+    'candle': 'gs_usb / candleLight (USB native — no COM port)',
+    'socketcan': 'SocketCAN (kernel interface)',
+    'slcan': 'SLCAN (USB-serial / COM)',
+}
+
+#: CAN FD data-phase presets. 2 Mbit/s is validated on Linux SocketCAN but
+#: crashes the CANable 2.5 firmware used by the native candle backend, so it
+#: is only offered for SocketCAN.
+FD_DATA_BITRATES = ("1 Mbit/s", "4 Mbit/s", "5 Mbit/s", "8 Mbit/s")
+FD_DATA_BITRATES_SOCKETCAN = ("1 Mbit/s", "2 Mbit/s", "4 Mbit/s", "5 Mbit/s", "8 Mbit/s")
+FD_DATA_BITRATE_DEFAULT = "5 Mbit/s"
+FD_DATA_BITRATE_TOOLTIPS = {
+    'socketcan': (
+        "CAN FD data phase. 1/2/4/5/8 Mbit/s validated on Linux SocketCAN "
+        "with a gs_usb adapter."
+    ),
+    'candle': (
+        "CAN FD data phase. 5 Mbit/s is the safe default; 2 Mbit/s is not "
+        "offered because it crashes the CANable 2.5 firmware."
+    ),
+}
 
 
 class SettingsDialog(QDialog):
@@ -320,10 +360,17 @@ class SettingsDialog(QDialog):
         btn_scan.clicked.connect(lambda: self._scan_device_for_bus(channel_input))
         row2.addWidget(btn_scan)
         bus_layout.addLayout(row2)
+
+        # Driver currently implied by the channel/device name.
+        driver_info = QLabel()
+        driver_info.setStyleSheet("color: gray; font-size: 10px;")
+        driver_info.setWordWrap(True)
+        bus_layout.addWidget(driver_info)
         
         # Row 3: Baudrate and Listen Only
         row3 = QHBoxLayout()
-        row3.addWidget(QLabel(t('multican_baudrate') + ":"))
+        baudrate_label = QLabel(t('multican_baudrate') + ":")
+        row3.addWidget(baudrate_label)
         baudrate_combo = QComboBox()
         baudrate_combo.addItems(["125 Kbit/s", "250 Kbit/s", "500 Kbit/s", "1000 Kbit/s"])
         baudrate = bus_config.get('baudrate', 500000)
@@ -345,6 +392,35 @@ class SettingsDialog(QDialog):
         listen_only_check.setChecked(bus_config.get('listen_only', True))
         row3.addWidget(listen_only_check)
         bus_layout.addLayout(row3)
+
+        # Row 3b: CAN FD (candle/gs_usb and SocketCAN; not SLCAN yet)
+        fd_row = QHBoxLayout()
+        fd_check = QCheckBox(t('multican_fd'))
+        fd_check.setChecked(bool(bus_config.get('fd', False)))
+        fd_check.setToolTip(t('tooltip_multican_fd'))
+        fd_row.addWidget(fd_check)
+
+        fd_row.addWidget(QLabel(t('multican_data_bitrate') + ":"))
+        dbitrate_combo = QComboBox()
+        # Presets are driver-aware (see _update_dbitrate_presets): SocketCAN
+        # offers 2 Mbit/s, the candle backend does not.
+        dbitrate_combo.addItems(FD_DATA_BITRATES)
+        dbitrate = int(bus_config.get('dbitrate', 0) or 5_000_000)
+        dbitrate_text = f"{dbitrate // 1_000_000} Mbit/s"
+        if dbitrate_combo.findText(dbitrate_text) < 0:
+            dbitrate_combo.addItem(dbitrate_text)
+        dbitrate_combo.setCurrentText(dbitrate_text)
+        # Remember the configured value so a legacy 2 Mbit/s candle config is
+        # preserved when the presets are rebuilt for its driver.
+        bus_widget._configured_dbitrate = dbitrate_text
+        dbitrate_combo.setMaximumWidth(110)
+        dbitrate_combo.setEnabled(fd_check.isChecked())
+        fd_check.stateChanged.connect(
+            lambda state, combo=dbitrate_combo: combo.setEnabled(bool(state))
+        )
+        fd_row.addWidget(dbitrate_combo)
+        fd_row.addStretch()
+        bus_layout.addLayout(fd_row)
         
         # Row 4: Serial-specific settings (COM Baudrate, RTS HS)
         row4 = QHBoxLayout()
@@ -393,13 +469,94 @@ class SettingsDialog(QDialog):
         bus_widget.channel_input = channel_input
         bus_widget.baudrate_combo = baudrate_combo
         bus_widget.listen_only_check = listen_only_check
+        bus_widget.fd_check = fd_check
+        bus_widget.dbitrate_combo = dbitrate_combo
         bus_widget.com_baudrate_combo = com_baudrate_combo
         bus_widget.rts_hs_check = rts_hs_check
         bus_widget.bring_up_check = bring_up_check
+        bus_widget.driver_info = driver_info
+        bus_widget.serial_info = serial_info
+        bus_widget.socketcan_info = socketcan_info
+        bus_widget.baudrate_label = baudrate_label
+
+        # Keep the driver label and the enabled fields in sync with the device.
+        channel_input.currentTextChanged.connect(
+            lambda text, widget=bus_widget: self._update_bus_driver(widget)
+        )
+        # CAN FD has a nominal (arbitration) bitrate and a data bitrate.
+        fd_check.stateChanged.connect(
+            lambda state, widget=bus_widget: self._update_baudrate_label(widget)
+        )
+        self._update_bus_driver(bus_widget)
+        self._update_baudrate_label(bus_widget)
         
         # Add to layout and list
         self.can_buses_layout.insertWidget(len(self.can_bus_widgets), bus_widget)
         self.can_bus_widgets.append(bus_widget)
+
+    def _update_bus_driver(self, bus_widget):
+        """Show the inferred driver and disable fields that do not apply."""
+        channel = bus_widget.channel_input.currentText().strip()
+        interface = detect_interface(channel)
+        bus_widget.driver_info.setText(
+            "Driver: " + DRIVER_LABELS.get(interface, "Unknown")
+        )
+
+        is_serial = interface == 'slcan'
+        is_socketcan = interface == 'socketcan'
+        is_fd_capable = interface in ('candle', 'socketcan')
+
+        bus_widget.com_baudrate_combo.setEnabled(is_serial)
+        bus_widget.rts_hs_check.setEnabled(is_serial)
+        bus_widget.serial_info.setVisible(is_serial)
+
+        bus_widget.bring_up_check.setEnabled(is_socketcan)
+        bus_widget.socketcan_info.setVisible(is_socketcan)
+
+        bus_widget.fd_check.setEnabled(is_fd_capable)
+        if not is_fd_capable and bus_widget.fd_check.isChecked():
+            bus_widget.fd_check.setChecked(False)
+
+        self._update_dbitrate_presets(bus_widget, interface)
+
+    def _update_dbitrate_presets(self, bus_widget, interface):
+        """Offer the data bitrates that are safe for the inferred driver.
+
+        SocketCAN delegates FD timing to the kernel and 2 Mbit/s was
+        validated on Linux. The native candle backend talks to the adapter
+        firmware directly, where 2 Mbit/s crashes the CANable 2.5.
+        """
+        combo = bus_widget.dbitrate_combo
+        current = combo.currentText().strip()
+        configured = getattr(bus_widget, '_configured_dbitrate', current)
+
+        presets = list(
+            FD_DATA_BITRATES_SOCKETCAN if interface == 'socketcan'
+            else FD_DATA_BITRATES
+        )
+        # Keep a value that came from the saved config (e.g. candle + 2M
+        # written by an older version) so opening/saving does not silently
+        # change the user's bus.
+        if configured and configured not in presets:
+            presets.append(configured)
+
+        if current not in presets:
+            current = FD_DATA_BITRATE_DEFAULT
+
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItems(presets)
+        combo.setCurrentText(current)
+        combo.blockSignals(False)
+        combo.setToolTip(FD_DATA_BITRATE_TOOLTIPS.get(
+            interface, "CAN FD data phase."
+        ))
+
+    def _update_baudrate_label(self, bus_widget):
+        """In CAN FD the classic field is the arbitration (nominal) rate."""
+        key = ('multican_nominal_bitrate' if bus_widget.fd_check.isChecked()
+               else 'multican_baudrate')
+        bus_widget.baudrate_label.setText(t(key) + ":")
     
     def _add_new_can_bus(self):
         """Add a new CAN bus configuration"""
@@ -428,9 +585,11 @@ class SettingsDialog(QDialog):
         try:
             from ..can_interface_setup import list_can_interfaces, sys_is_linux
 
-            links = list_can_interfaces() if sys_is_linux() else []
+            on_linux = sys_is_linux()
+            links = list_can_interfaces() if on_linux else []
         except Exception as e:
             print(f"Could not list CAN interfaces: {e}")
+            on_linux = False
             links = []
 
         if links:
@@ -444,7 +603,55 @@ class SettingsDialog(QDialog):
             if channel_input.currentText() not in {link.name for link in links}:
                 channel_input.setCurrentText(links[0].name)
 
+            # On Linux the kernel exposes the adapter as canN. Show those
+            # interfaces in the selection dialog (with any real USB-serial
+            # SLCAN adapter) instead of the motherboard ttyS ports.
+            if on_linux:
+                devices = []
+                for link in links:
+                    description = f"SocketCAN — {link.summary}"
+                    usb_info = socketcan_usb_description(link.name)
+                    if usb_info:
+                        description += f" ({usb_info})"
+                    devices.append(
+                        USBDeviceInfo(
+                            link.name,
+                            name=link.name,
+                            description=description,
+                        )
+                    )
+                if self.usb_monitor:
+                    for device in self.usb_monitor.get_serial_devices():
+                        name = os.path.basename(device.path)
+                        if name.startswith(("ttyS", "ttyAMA", "ttyO")):
+                            continue  # motherboard serial, not a USB adapter
+                        devices.append(device)
+                dialog = USBDeviceSelectionDialog(
+                    self, self.usb_monitor, devices=devices
+                )
+                if (dialog.exec() == QDialog.DialogCode.Accepted
+                        and dialog.selected_device):
+                    channel_input.setCurrentText(dialog.selected_device.path)
+                return
+
         if not self.usb_monitor:
+            # No serial monitor: still offer gs_usb channels discovered here.
+            # On Linux the kernel driver exposes them as canN (listed above),
+            # and libusb cannot open a claimed device.
+            candle_channels = [] if on_linux else list_candle_channels()
+            if candle_channels:
+                existing = {channel_input.itemText(i) for i in range(channel_input.count())}
+                for channel in candle_channels:
+                    if channel.channel not in existing:
+                        channel_input.addItem(channel.channel)
+                channel_input.setToolTip(
+                    "\n".join(
+                        f"{ch.channel}: {ch.label} ({ch.description})"
+                        for ch in candle_channels
+                    )
+                )
+                channel_input.setCurrentText(candle_channels[0].channel)
+                return
             if links:
                 return
             QMessageBox.warning(self, t('warning'), t('msg_usb_monitor_not_available'))
@@ -524,19 +731,13 @@ class SettingsDialog(QDialog):
             baudrate_text = widget.baudrate_combo.currentText()
             baudrate = int(baudrate_text.split()[0]) * 1000
             listen_only = widget.listen_only_check.isChecked()
+            fd = widget.fd_check.isChecked()
+            dbitrate = int(widget.dbitrate_combo.currentText().split()[0]) * 1_000_000
             com_baudrate = widget.com_baudrate_combo.currentText()
             rts_hs = widget.rts_hs_check.isChecked()
             
             # Auto-detect interface based on channel
-            channel_upper = channel.upper()
-            if (channel.startswith('/dev/tty.') or channel.startswith('/dev/cu.') or
-                    channel.startswith('/dev/ttyUSB') or channel.startswith('/dev/ttyACM') or
-                    (channel_upper.startswith('COM') and len(channel) >= 4)):
-                interface = 'slcan'
-            elif channel.startswith('can') or channel.startswith('vcan'):
-                interface = 'socketcan'
-            else:
-                interface = 'socketcan'  # default
+            interface = detect_interface(channel)
             
             can_buses.append({
                 'name': name,
@@ -544,6 +745,8 @@ class SettingsDialog(QDialog):
                 'baudrate': baudrate,
                 'interface': interface,
                 'listen_only': listen_only,
+                'fd': fd,
+                'dbitrate': dbitrate,
                 'bring_up': widget.bring_up_check.isChecked(),
                 'com_baudrate': com_baudrate,
                 'tty_baudrate': self._parse_com_baudrate(com_baudrate),

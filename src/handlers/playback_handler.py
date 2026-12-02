@@ -10,6 +10,15 @@ from ..models.can_message import CANMessage
 
 class PlaybackHandler:
     """Manages playback of recorded CAN messages"""
+
+    #: Abort playback after this many consecutive send failures. Without it a
+    #: bus-off/ACK-less bus would block for python-can's timeout on every frame.
+    MAX_CONSECUTIVE_FAILURES = 5
+
+    #: Minimum interval between worker -> GUI updates. Repainting the table and
+    #: the progress label on every frame flooded the event loop and made the
+    #: interface unresponsive on long traces (worse with split-screen open).
+    UI_UPDATE_INTERVAL_S = 0.05
     
     def __init__(self, 
                  send_callback: Callable[[CANMessage], bool],
@@ -151,9 +160,12 @@ class PlaybackHandler:
             total = len(messages)
             sent_count = 0
             failed_count = 0
+            consecutive_failures = 0
+            aborted = False
             
             # Set pause event initially (not paused)
             self.pause_event.set()
+            last_ui_update = 0.0
             
             for i, msg in enumerate(messages):
                 # Check stop signal
@@ -169,25 +181,37 @@ class PlaybackHandler:
                     self.logger.info(f"Playback stopped by user at {i}/{total}")
                     break
                 
-                # Highlight current message row
-                if self.on_message_highlight:
-                    self.on_message_highlight(i)
-                
                 # Send message
                 try:
                     success = self.send_callback(msg)
                     if success:
                         sent_count += 1
+                        consecutive_failures = 0
                     else:
                         failed_count += 1
+                        consecutive_failures += 1
                         self.logger.warning(f"Failed to send message {i+1}/{total}")
                 except Exception as e:
                     failed_count += 1
+                    consecutive_failures += 1
                     self.logger.error(f"Error sending message {i+1}/{total}: {e}")
+
+                if consecutive_failures >= self.MAX_CONSECUTIVE_FAILURES:
+                    aborted = True
+                    self.logger.error(
+                        f"Playback aborted after {consecutive_failures} consecutive "
+                        f"send failures (bus-off, missing ACK or disconnected bus)"
+                    )
+                    break
                 
-                # Update progress
-                if self.on_playback_progress:
-                    self.on_playback_progress(i + 1, total)
+                # Highlight the current row / update progress at a bounded rate.
+                now = time.monotonic()
+                if now - last_ui_update >= self.UI_UPDATE_INTERVAL_S:
+                    last_ui_update = now
+                    if self.on_message_highlight:
+                        self.on_message_highlight(i)
+                    if self.on_playback_progress:
+                        self.on_playback_progress(i + 1, total)
                 
                 # Respect timing if enabled
                 if respect_timing and i < total - 1:
@@ -200,6 +224,18 @@ class PlaybackHandler:
                 else:
                     # Small delay between messages
                     time.sleep(0.01)
+
+            if aborted:
+                self.is_playing = False
+                self.is_paused = False
+                if self.on_playback_error:
+                    self.on_playback_error(
+                        "Playback stopped after repeated send failures.\n\n"
+                        "Check that the bus is terminated and that another node is "
+                        "ACKing. A Listen Only interface does not ACK frames. If the "
+                        "adapter entered bus-off, disconnect and connect again."
+                    )
+                return
             
             # Playback complete
             self.logger.info(f"Playback complete: {sent_count} sent, {failed_count} failed")

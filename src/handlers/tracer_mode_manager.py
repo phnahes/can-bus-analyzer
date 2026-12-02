@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QTableWidgetItem
 from PyQt6.QtCore import Qt
 from collections import defaultdict
 from ..ui import table_helpers
+from ..models import monitor_group_key
 
 
 class TracerModeManager:
@@ -67,22 +68,30 @@ class TracerModeManager:
                 self._restore_split_screen_for_monitor()
         
         self.parent.receive_table.setUpdatesEnabled(False)
-        self.parent.receive_table.setRowCount(0)
-        self.parent.setup_receive_table()
-        
-        # Ensure context menu is connected
-        from PyQt6.QtCore import Qt
-        self.parent.receive_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        
-        if self.parent.tracer_mode:
-            # Tracer mode: only populate if we have recorded messages
-            # Don't populate with all received_messages to avoid slowdown
-            self._populate_tracer_mode()
-        else:
-            # Monitor mode: populate with all received messages
-            self._populate_monitor_mode()
-        
-        self.parent.receive_table.setUpdatesEnabled(True)
+        try:
+            self.parent.receive_table.setRowCount(0)
+            self.parent.setup_receive_table()
+
+            # Ensure context menu is connected
+            from PyQt6.QtCore import Qt
+            self.parent.receive_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+
+            if self.parent.tracer_mode:
+                # Tracer mode: only populate if we have recorded messages
+                # Don't populate with all received_messages to avoid slowdown
+                self._populate_tracer_mode()
+            elif getattr(self.parent, 'split_screen_mode', False) and \
+                    getattr(self.parent, 'receive_table_left', None) is not None:
+                # Split-screen shows two panes; the main table is hidden.
+                self.populate_monitor_split()
+            else:
+                # Monitor mode: populate with all received messages
+                self._populate_monitor_mode()
+        finally:
+            # Never leave the table with updates disabled: an exception here
+            # would look like a frozen interface.
+            self.parent.receive_table.setUpdatesEnabled(True)
+
         self.parent.tracer_controls_widget.setVisible(self.parent.tracer_mode)
     
     def _disable_split_screen_for_tracer(self):
@@ -91,7 +100,7 @@ class TracerModeManager:
         self.parent._split_screen_was_active = True
         
         # Restore single screen view
-        self.parent._setup_single_screen_view()
+        self.parent._setup_single_screen_view(reload=False)
         self.parent.split_screen_mode = False
     
     def _restore_split_screen_for_monitor(self):
@@ -99,7 +108,7 @@ class TracerModeManager:
         if self.parent.can_bus_manager and len(self.parent.can_bus_manager.get_bus_names()) >= 2:
             # Re-enable split-screen with previous channels
             self.parent.split_screen_mode = True
-            self.parent._setup_split_screen_view()
+            self.parent._setup_split_screen_view(reload=False)
             self.parent._split_screen_was_active = False
     
     def _populate_tracer_mode(self):
@@ -123,6 +132,65 @@ class TracerModeManager:
             self.parent.receive_table, recorded_messages, start_index=start_index
         )
     
+    def _collect_monitor_rows(self, messages):
+        """Group messages into Monitor rows and rebuild the counters."""
+        id_data = {}
+        for msg in messages:
+            if not self.parent.message_passes_filter(msg):
+                continue
+
+            counter_key = monitor_group_key(msg)
+            self.parent.message_counters[counter_key] += 1
+            count = self.parent.message_counters[counter_key]
+
+            period_str = ""
+            last_ts = self.parent.message_last_timestamp.get(counter_key)
+            if last_ts is not None:
+                period_str = f"{int((msg.timestamp - last_ts) * 1000)}"
+            self.parent.message_last_timestamp[counter_key] = msg.timestamp
+
+            id_data[counter_key] = {
+                'msg': msg,
+                'count': count,
+                'period': period_str,
+            }
+        return id_data
+
+    def _render_monitor_rows(self, table, id_data):
+        """Fill a Monitor table with pre-grouped rows (no per-message work)."""
+        if table is None:
+            return
+
+        table.setRowCount(len(id_data))
+        # Keys already sort as ID -> source -> Classical/FD/FD+BRS.
+        for row_idx, ((can_id, source, is_fd, brs), data) in enumerate(sorted(id_data.items())):
+            msg = data['msg']
+            count = data['count']
+            period_str = data['period']
+
+            pid_str = f"0x{can_id:03X}"
+            data_str = " ".join([f"{b:02X}" for b in msg.data])
+            ascii_str = msg.to_ascii()
+
+            # Monitor mode columns: ID, Count, Channel, PID, DLC, Data, Period,
+            # ASCII, Comment, FD, BRS
+            table_helpers.set_centered_item(table, row_idx, 0, str(row_idx + 1))  # ID (sequential)
+            table_helpers.set_centered_item(table, row_idx, 1, str(count))        # Count
+            table_helpers.set_centered_item(table, row_idx, 2, source)            # Channel
+            table.setItem(row_idx, 3, QTableWidgetItem(pid_str))                  # PID
+            table_helpers.set_centered_item(table, row_idx, 4, str(msg.dlc))      # DLC
+            table.setItem(row_idx, 5, QTableWidgetItem(data_str))                 # Data
+            table_helpers.set_centered_item(table, row_idx, 6, period_str)        # Period
+            table.setItem(row_idx, 7, QTableWidgetItem(ascii_str))                # ASCII
+            table.setItem(row_idx, 8, QTableWidgetItem(msg.comment))              # Comment
+            # The flags define the row, so they never change while it lives.
+            table_helpers.set_centered_item(table, row_idx, 9, "✓" if is_fd else "")   # FD
+            table_helpers.set_centered_item(table, row_idx, 10, "✓" if brs else "")    # BRS
+
+        manager = getattr(self.parent, 'receive_table_mgr', None)
+        if manager is not None:
+            manager.reset_index(table)
+
     def _populate_monitor_mode(self):
         """Populate table in monitor mode - preserves all received messages"""
         # Clear counters to recalculate from scratch
@@ -136,52 +204,34 @@ class TracerModeManager:
         if total_messages == 0:
             return
         
-        id_data = {}
-        
-        for msg in self.parent.received_messages:
-            if not self.parent.message_passes_filter(msg):
-                continue
-            
-            counter_key = (msg.can_id, msg.source)
-            
-            self.parent.message_counters[counter_key] += 1
-            count = self.parent.message_counters[counter_key]
-            
-            period_str = ""
-            if counter_key in self.parent.message_last_timestamp:
-                period_ms = int((msg.timestamp - self.parent.message_last_timestamp[counter_key]) * 1000)
-                period_str = f"{period_ms}"
-            
-            self.parent.message_last_timestamp[counter_key] = msg.timestamp
-            
-            id_data[counter_key] = {
-                'msg': msg,
-                'count': count,
-                'period': period_str
-            }
-        
-        unique_ids = len(id_data)
-        self.parent.receive_table.setRowCount(unique_ids)
-        
-        row_idx = 0
-        for (can_id, source), data in sorted(id_data.items(), key=lambda x: (x[0][0], x[0][1])):
-            msg = data['msg']
-            count = data['count']
-            period_str = data['period']
-            
-            pid_str = f"0x{can_id:03X}"
-            data_str = " ".join([f"{b:02X}" for b in msg.data])
-            ascii_str = msg.to_ascii()
-            
-            # Monitor mode columns: ID, Count, Channel, PID, DLC, Data, Period, ASCII, Comment
-            table_helpers.set_centered_item(self.parent.receive_table, row_idx, 0, str(row_idx + 1))  # ID (sequential)
-            table_helpers.set_centered_item(self.parent.receive_table, row_idx, 1, str(count))        # Count
-            table_helpers.set_centered_item(self.parent.receive_table, row_idx, 2, source)            # Channel
-            self.parent.receive_table.setItem(row_idx, 3, QTableWidgetItem(pid_str))                  # PID
-            table_helpers.set_centered_item(self.parent.receive_table, row_idx, 4, str(msg.dlc))      # DLC
-            self.parent.receive_table.setItem(row_idx, 5, QTableWidgetItem(data_str))                 # Data
-            table_helpers.set_centered_item(self.parent.receive_table, row_idx, 6, period_str)        # Period
-            self.parent.receive_table.setItem(row_idx, 7, QTableWidgetItem(ascii_str))                # ASCII
-            self.parent.receive_table.setItem(row_idx, 8, QTableWidgetItem(msg.comment))              # Comment
-            
-            row_idx += 1
+        id_data = self._collect_monitor_rows(self.parent.received_messages)
+        self._render_monitor_rows(self.parent.receive_table, id_data)
+
+    def populate_monitor_split(self):
+        """Populate both split-screen tables from the received messages."""
+        self.parent.message_counters.clear()
+        self.parent.message_last_timestamp.clear()
+
+        left = getattr(self.parent, 'receive_table_left', None)
+        right = getattr(self.parent, 'receive_table_right', None)
+        if left is None or right is None:
+            return
+
+        total_messages = len(self.parent.received_messages)
+        self.parent.logger.info(
+            f"Populating Monitor split-screen with {total_messages} received messages"
+        )
+        if total_messages == 0:
+            left.setRowCount(0)
+            right.setRowCount(0)
+            return
+
+        id_data = self._collect_monitor_rows(self.parent.received_messages)
+        left_ch = self.parent.split_screen_left_channel
+        right_ch = self.parent.split_screen_right_channel
+        self._render_monitor_rows(
+            left, {k: v for k, v in id_data.items() if k[1] == left_ch}
+        )
+        self._render_monitor_rows(
+            right, {k: v for k, v in id_data.items() if k[1] == right_ch}
+        )

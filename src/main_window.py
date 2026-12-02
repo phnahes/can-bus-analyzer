@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
     QMessageBox, QSplitter, QGroupBox, QMenu, QDialog,
     QApplication, QSizePolicy
 )
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QFont, QColor, QPalette
 
 from .models import CANMessage
@@ -65,6 +65,16 @@ except ImportError:
 
 class CANAnalyzerWindow(QMainWindow):
     """CAN Analyzer main window"""
+
+    # Playback runs in a worker thread. These signals marshal its UI updates
+    # onto the GUI thread; touching widgets directly from the worker used to
+    # freeze/lock the interface (and emitted QBasicTimer warnings) when large
+    # traces were played, especially with split-screen open.
+    _playback_started = pyqtSignal()
+    _playback_progress = pyqtSignal(int, int)
+    _playback_highlight = pyqtSignal(int)
+    _playback_completed = pyqtSignal()
+    _playback_failed = pyqtSignal(str)
     
     def __init__(self):
         super().__init__()
@@ -125,11 +135,20 @@ class CANAnalyzerWindow(QMainWindow):
             send_callback=self._send_message_for_playback,
             logger=self.logger
         )
-        self.playback_mgr.on_playback_start = self._on_playback_start_ui
-        self.playback_mgr.on_playback_progress = self._on_playback_progress_ui
-        self.playback_mgr.on_playback_complete = self._on_playback_complete_ui
-        self.playback_mgr.on_playback_error = self._on_playback_error_ui
-        self.playback_mgr.on_message_highlight = self.highlight_playback_row
+        # Queue the worker-thread callbacks so widgets are only touched on the
+        # GUI thread.
+        queued = Qt.ConnectionType.QueuedConnection
+        self._playback_started.connect(self._on_playback_start_ui, queued)
+        self._playback_progress.connect(self._on_playback_progress_ui, queued)
+        self._playback_highlight.connect(self.highlight_playback_row, queued)
+        self._playback_completed.connect(self._on_playback_complete_ui, queued)
+        self._playback_failed.connect(self._on_playback_error_ui, queued)
+
+        self.playback_mgr.on_playback_start = self._playback_started.emit
+        self.playback_mgr.on_playback_progress = self._playback_progress.emit
+        self.playback_mgr.on_playback_complete = self._playback_completed.emit
+        self.playback_mgr.on_playback_error = self._playback_failed.emit
+        self.playback_mgr.on_message_highlight = self._playback_highlight.emit
         
         self.recording_mgr = RecordingHandler(logger=self.logger)
         self.recording_mgr.on_recording_start = self._on_recording_start_ui
@@ -206,6 +225,8 @@ class CANAnalyzerWindow(QMainWindow):
                     'data': msg.data,
                     'is_extended': msg.is_extended,
                     'is_rtr': msg.is_rtr,
+                    'is_fd': getattr(msg, 'is_fd', False),
+                    'bitrate_switch': getattr(msg, 'bitrate_switch', False),
                     'dlc': msg.dlc,
                     'target_bus': msg.source
                 }
@@ -245,8 +266,20 @@ class CANAnalyzerWindow(QMainWindow):
         self.playback_label.setText("Ready")
     
     def _on_playback_error_ui(self, error: str):
-        """Handle playback error"""
-        self.playback_label.setText(f"Error: {error}")
+        """Handle a playback that stopped because it could not transmit."""
+        self.playback_active = False
+        self.playback_paused = False
+        self.clear_playback_highlight()
+
+        has_recorded = self.recording_mgr.get_message_count() > 0
+        self.btn_play_all.setText("▶ Play All")
+        self.btn_play_all.setChecked(False)
+        self.btn_play_all.setEnabled(has_recorded)
+        self.btn_play_selected.setEnabled(has_recorded)
+        self.btn_stop_play.setEnabled(False)
+        self.playback_label.setText("Error")
+
+        self.logger.error(f"Playback error: {error}")
         MessageBoxHelper.show_warning(self, "Playback Error", error)
     
     def _on_recording_start_ui(self):
@@ -602,6 +635,11 @@ class CANAnalyzerWindow(QMainWindow):
     
     def disconnect(self):
         """Disconnect from CAN bus"""
+        # Stop playback first: it sends frames and must not keep failing /
+        # spamming warnings while the buses are being torn down.
+        if self.playback_mgr.is_playback_active() or self.playback_active:
+            self.stop_playback()
+
         # Stop periodic send without blocking: tell transmit handler we're
         # disconnecting so send_single returns immediately instead of blocking on bus
         if self.transmit_handler:
@@ -629,6 +667,9 @@ class CANAnalyzerWindow(QMainWindow):
         self.btn_pause.setEnabled(False)
         self.btn_gateway.setEnabled(False)
         self.btn_record.setEnabled(False)
+        self.btn_play_all.setEnabled(False)
+        self.btn_play_selected.setEnabled(False)
+        self.btn_stop_play.setEnabled(False)
         
         # Update tracer channel dropdown after disconnection
         self.update_tracer_channel_selector()
@@ -1003,19 +1044,61 @@ class CANAnalyzerWindow(QMainWindow):
     
     def on_dlc_changed(self, value):
         """Enable/disable data fields based on DLC"""
+        if self.tx_fd_check.isChecked():
+            return  # FD length follows the payload field
         # Don't enable data fields if RTR is checked
         is_rtr = self.tx_rtr_check.isChecked()
         for i in range(8):
             self.tx_data_bytes[i].setEnabled(i < value and not is_rtr)
             if i >= value:
                 self.tx_data_bytes[i].setText("00")
-    
+
+    def on_fd_changed(self, state):
+        """Switch the data editor between 8 byte fields and one FD payload."""
+        is_fd = bool(state)
+        if is_fd and self.tx_rtr_check.isChecked():
+            # RTR frames carry no data; FD and RTR cannot be combined.
+            self.tx_rtr_check.setChecked(False)
+
+        for byte_input in self.tx_data_bytes:
+            byte_input.setVisible(not is_fd)
+        self.tx_fd_data_input.setVisible(is_fd)
+        self.tx_brs_check.setEnabled(is_fd)
+
+        if is_fd:
+            self.tx_dlc_input.setMaximum(64)
+            self.tx_dlc_input.setEnabled(False)
+            self.on_fd_data_changed(self.tx_fd_data_input.text())
+        else:
+            self.tx_brs_check.setChecked(False)
+            self.tx_dlc_input.setMaximum(8)
+            self.tx_dlc_input.setEnabled(not self.tx_rtr_check.isChecked())
+
+    def on_fd_data_changed(self, text):
+        """Keep DLC in sync with the FD payload length."""
+        if not self.tx_fd_check.isChecked():
+            return
+        length = len(self._parse_hex_payload(text))
+        self.tx_dlc_input.setValue(min(length, 64))
+
+    def _parse_hex_payload(self, text):
+        """Parse a spaced hex payload; ignore incomplete/odd nibbles."""
+        clean = ''.join(str(text).split()).replace('0x', '').replace('0X', '')
+        if len(clean) % 2:
+            clean = clean[:-1]
+        try:
+            return bytes.fromhex(clean)
+        except ValueError:
+            return b''
+
     def on_rtr_changed(self, state):
         """Handle RTR checkbox state change"""
         is_rtr = self.tx_rtr_check.isChecked()
-        
+
         if is_rtr:
             # RTR frames don't carry data
+            if self.tx_fd_check.isChecked():
+                self.tx_fd_check.setChecked(False)
             self.tx_dlc_input.setValue(0)
             self.tx_dlc_input.setEnabled(False)
             for i in range(8):
@@ -1023,15 +1106,17 @@ class CANAnalyzerWindow(QMainWindow):
                 self.tx_data_bytes[i].setText("00")
         else:
             # Re-enable DLC and data fields
-            self.tx_dlc_input.setEnabled(True)
+            self.tx_dlc_input.setEnabled(not self.tx_fd_check.isChecked())
             dlc = self.tx_dlc_input.value()
             for i in range(8):
                 self.tx_data_bytes[i].setEnabled(i < dlc)
     
     def get_data_from_bytes(self):
-        """Get data bytes from individual fields"""
+        """Get data bytes from the FD payload field or the 8 byte fields."""
+        if self.tx_fd_check.isChecked():
+            return self._parse_hex_payload(self.tx_fd_data_input.text())[:64]
         data_bytes = []
-        dlc = self.tx_dlc_input.value()
+        dlc = min(self.tx_dlc_input.value(), 8)
         for i in range(dlc):
             byte_str = self.tx_data_bytes[i].text()
             if not byte_str or len(byte_str) == 0:
@@ -1040,9 +1125,20 @@ class CANAnalyzerWindow(QMainWindow):
         return bytes.fromhex(''.join(data_bytes))
     
     def set_data_to_bytes(self, data_str):
-        """Set data bytes in individual fields"""
+        """Set data bytes in the byte fields, or in the FD payload field."""
         data_clean = data_str.replace(' ', '')
-        
+        try:
+            data = bytes.fromhex(data_clean)
+        except ValueError:
+            data = b''
+
+        if self.tx_fd_check.isChecked() or len(data) > 8:
+            self.tx_fd_check.setChecked(True)
+            payload = ' '.join(f"{byte:02X}" for byte in data[:64])
+            self.tx_fd_data_input.setText(payload)
+            self.tx_dlc_input.setValue(len(data[:64]))
+            return
+
         for i in range(8):
             if i * 2 < len(data_clean):
                 byte_hex = data_clean[i*2:i*2+2]
@@ -1097,13 +1193,17 @@ class CANAnalyzerWindow(QMainWindow):
         try:
             can_id = int(self.tx_id_input.text(), 16)
             is_rtr = self.tx_rtr_check.isChecked()
+            is_fd = self.tx_fd_check.isChecked() and not is_rtr
             
             # RTR frames don't carry data, only request it
             if is_rtr:
                 dlc = 0
                 data = bytes()
+            elif is_fd:
+                data = self.get_data_from_bytes()[:64]
+                dlc = len(data)
             else:
-                dlc = self.tx_dlc_input.value()
+                dlc = min(self.tx_dlc_input.value(), 8)
                 data = self.get_data_from_bytes()[:dlc]
             
             msg_data = {
@@ -1111,7 +1211,9 @@ class CANAnalyzerWindow(QMainWindow):
                 'dlc': dlc,
                 'data': data,
                 'extended': self.tx_29bit_check.isChecked(),
-                'is_rtr': is_rtr
+                'is_rtr': is_rtr,
+                'is_fd': is_fd,
+                'bitrate_switch': self.tx_brs_check.isChecked() and is_fd,
             }
             
             target_bus = self.tx_source_combo.currentText() if self.can_bus_manager else None
@@ -1284,7 +1386,7 @@ class CANAnalyzerWindow(QMainWindow):
     def show_statistics(self):
         """Show statistics"""
         total_msgs = sum(self.message_counters.values())
-        unique_ids = len(self.message_counters)
+        unique_ids = len({(key[0], key[1]) for key in self.message_counters})
         
         stats_text = f"CAN Bus Statistics\n\n"
         stats_text += f"Total Messages: {total_msgs}\n"
@@ -1297,8 +1399,13 @@ class CANAnalyzerWindow(QMainWindow):
             stats_text += "Top 5 most frequent IDs:\n"
             sorted_ids = sorted(self.message_counters.items(), key=lambda x: x[1], reverse=True)[:5]
             for counter_key, count in sorted_ids:
-                can_id, source = counter_key
-                stats_text += f"  0x{can_id:03X} ({source}): {count} messages\n"
+                can_id, source = counter_key[0], counter_key[1]
+                frame_format = ""
+                if len(counter_key) >= 4 and counter_key[2]:
+                    frame_format = " FD+BRS" if counter_key[3] else " FD"
+                stats_text += (
+                    f"  0x{can_id:03X} ({source}{frame_format}): {count} messages\n"
+                )
         
         MessageBoxHelper.show_info(self, "Statistics", stats_text)
     
@@ -1532,6 +1639,13 @@ class CANAnalyzerWindow(QMainWindow):
     def highlight_playback_row(self, row: int):
         """Highlight current row during playback"""
         try:
+            # Ignore highlights that were still queued when playback ended.
+            if not getattr(self, 'playback_active', False):
+                return
+            # Split-screen shows grouped Monitor rows, not the chronological
+            # trace, so there is no matching row to scroll to.
+            if getattr(self, 'split_screen_mode', False):
+                return
             if self.current_playback_row >= 0 and self.current_playback_row < self.receive_table.rowCount():
                 for col in range(self.receive_table.columnCount()):
                     item = self.receive_table.item(self.current_playback_row, col)
@@ -2326,7 +2440,7 @@ class CANAnalyzerWindow(QMainWindow):
             self._setup_single_screen_view()
             self.show_notification("Split-screen disabled", 3000)
     
-    def _setup_split_screen_view(self):
+    def _setup_split_screen_view(self, reload: bool = True):
         """Setup split-screen view with two tables"""
         self.receive_table_left, self.receive_table_right = self.split_screen_mgr.setup_view(
             self.receive_container_layout,
@@ -2335,9 +2449,10 @@ class CANAnalyzerWindow(QMainWindow):
         
         self.receive_group.setTitle(f"Receive (Monitor) - Split: {self.split_screen_left_channel} | {self.split_screen_right_channel}")
         
-        self._reload_messages_split_screen()
+        if reload:
+            self._reload_messages_split_screen()
     
-    def _setup_single_screen_view(self):
+    def _setup_single_screen_view(self, reload: bool = True):
         """Restore single screen view"""
         self.split_screen_mgr.teardown_view(self.receive_container_layout, self.receive_table)
         
@@ -2347,7 +2462,8 @@ class CANAnalyzerWindow(QMainWindow):
         mode_text = "Tracer" if self.tracer_mode else "Monitor"
         self.receive_group.setTitle(f"Receive ({mode_text})")
         
-        self._reload_all_messages()
+        if reload:
+            self._reload_all_messages()
         
         self.logger.info("Single screen view restored")
     
@@ -2390,7 +2506,9 @@ class CANAnalyzerWindow(QMainWindow):
                 self.receive_table_mgr.add_batch_tracer(self.receive_table_left, left)
                 self.receive_table_mgr.add_batch_tracer(self.receive_table_right, right)
             else:
-                pass  # Will be handled by normal monitor logic
+                # Monitor mode: group the existing frames into each pane,
+                # otherwise enabling split-screen empties both tables.
+                self.tracer_mode_mgr.populate_monitor_split()
         finally:
             for table in tables:
                 table.setUpdatesEnabled(True)
@@ -2411,8 +2529,9 @@ class CANAnalyzerWindow(QMainWindow):
                     self.add_message_tracer_mode(msg, highlight=False)
                 self.receive_table_mgr.end_batch()
             else:
-                for msg in self.received_messages:
-                    self.add_message_monitor_mode(msg, highlight=False)
+                # Grouped rebuild: much cheaper than one add_message_monitor
+                # call per frame when a long trace/session is loaded.
+                self.tracer_mode_mgr._populate_monitor_mode()
         finally:
             table.setUpdatesEnabled(True)
     

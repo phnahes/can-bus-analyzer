@@ -21,7 +21,7 @@ except ImportError:
     CAN_AVAILABLE = False
     print("python-can not installed. Simulation mode activated.")
 
-from .models import CANMessage, GatewayConfig, GatewayRoute
+from .models import CANMessage, GatewayConfig, GatewayRoute, pad_fd_payload
 from .can_interface_setup import (
     CAN_CHANNEL_RE,
     InterfaceDownError,
@@ -32,6 +32,12 @@ from .can_interface_setup import (
     ip_available,
     sys_is_linux,
 )
+from .candle_backend import is_candle_channel
+from .candle_session import acquire_channel as acquire_candle_channel
+
+#: USB/backend send timeout. Keeps a stuck/ACK-less bus from blocking a
+#: playback thread for python-can's 1 s default on every frame.
+SEND_TIMEOUT_S = 0.2
 
 
 @dataclass
@@ -78,6 +84,7 @@ class CANBusInstance:
         self.interface: Optional[str] = None  # Interface actually used
         self.actual_bitrate: Optional[int] = None  # Kernel bitrate (SocketCAN)
         self.link_listen_only = False  # SocketCAN link state, when known
+        self.link_fd = False  # SocketCAN link is configured for CAN FD
         self.last_send_error: Optional[str] = None  # Why send() refused, if it did
 
     @property
@@ -119,7 +126,13 @@ class CANBusInstance:
             if interface == 'socketcan':
                 self._prepare_socketcan()
 
-            self.bus = can.interface.Bus(**self._bus_kwargs(interface))
+            if interface == 'candle':
+                bus_kwargs = self._bus_kwargs(interface)
+                bus_kwargs.pop('channel', None)
+                bus_kwargs.pop('interface', None)
+                self.bus = acquire_candle_channel(self.config.channel, bus_kwargs)
+            else:
+                self.bus = can.interface.Bus(**self._bus_kwargs(interface))
 
             self.connected = True
             self.running = True
@@ -161,6 +174,11 @@ class CANBusInstance:
             return 'slcan'
         if CAN_CHANNEL_RE.match(channel):
             return 'socketcan'
+        if is_candle_channel(channel):
+            return 'candle'
+        if interface == 'candle':
+            # Numeric channels are valid for the candle backend (device index).
+            return 'candle'
         return interface
 
     def _bus_kwargs(self, interface: str) -> Dict:
@@ -177,8 +195,27 @@ class CANBusInstance:
         }
 
         if interface == 'socketcan':
-            if getattr(self.config, 'fd', False):
+            # The kernel link is authoritative: when it is already FD, open the
+            # socket in FD mode even if the bus setting was not ticked. Without
+            # it the kernel silently drops every CAN FD frame, which is exactly
+            # the symptom this backend used to have.
+            if getattr(self.config, 'fd', False) or self.link_fd:
                 kwargs['fd'] = True
+            return kwargs
+
+        if interface == 'candle':
+            # gs_usb via python-can-candle: works without a kernel driver on
+            # macOS/Windows, supports CAN FD and multi-channel adapters.
+            kwargs['bitrate'] = int(self.config.baudrate)
+            kwargs['listen_only'] = bool(getattr(self.config, 'listen_only', False))
+            # python-can would otherwise cast values from its config files.
+            kwargs['ignore_config'] = True
+            fd = bool(getattr(self.config, 'fd', False))
+            kwargs['fd'] = fd
+            if fd:
+                kwargs['data_bitrate'] = int(
+                    getattr(self.config, 'dbitrate', 0) or 5_000_000
+                )
             return kwargs
 
         if interface in ('slcan', 'serial'):
@@ -215,12 +252,19 @@ class CANBusInstance:
         link = get_link(channel, use_cache=False)
 
         wanted_fd = bool(getattr(self.config, 'fd', False))
+        wanted_listen_only = bool(self.config.listen_only)
+        # Ctrlmode survives bitrate changes: a link left in listen-only keeps
+        # dropping TX until we explicitly turn it off.
+        clear_listen_only = bool(
+            link is not None and link.listen_only and not wanted_listen_only
+        )
         argv = build_up_command(
             channel,
             self.config.baudrate,
             dbitrate=getattr(self.config, 'dbitrate', 0) or None,
             fd=wanted_fd,
-            listen_only=bool(self.config.listen_only),
+            listen_only=wanted_listen_only,
+            clear_listen_only=clear_listen_only,
         )
         command = format_command(argv)
 
@@ -235,17 +279,21 @@ class CANBusInstance:
                 ),
             )
 
-        if wanted_fd and not link.fd:
-            raise InterfaceDownError(
-                channel,
-                command=command,
-                reason="not configured for CAN FD",
-                detail=f"{channel}: CAN FD requested but the link is not FD ({link.summary})",
-            )
+        needs_fd_setup = bool(wanted_fd and not link.fd)
 
-        needs_setup = (not link.up) or (wanted_fd and not link.fd)
+        needs_setup = (not link.up) or needs_fd_setup or clear_listen_only
 
         self.link_listen_only = link.listen_only
+        self.link_fd = bool(link.fd)
+
+        if link.up and link.fd and not wanted_fd:
+            # Honour the link: open FD so FD frames reach the app. The setting
+            # stays off, so the UI keeps showing the user's choice.
+            print(
+                f"[{self.config.name}] {channel} is configured for CAN FD; "
+                f"opening the socket in FD mode so FD frames are not dropped "
+                f"(tick 'CAN FD' in Settings to make this explicit)"
+            )
 
         if not needs_setup:
             self.actual_bitrate = link.bitrate
@@ -264,14 +312,33 @@ class CANBusInstance:
             return
 
         if not self.config.bring_up:
+            if needs_fd_setup:
+                detail = (
+                    f"{channel} is {link.summary} but CAN FD was requested. "
+                    f"Enable 'Bring interface up on connect' or run the command "
+                    f"manually."
+                )
+            elif clear_listen_only:
+                detail = (
+                    f"{channel} is {link.summary} but this bus is configured to "
+                    f"transmit; listen-only must be turned off. Enable 'Bring "
+                    f"interface up on connect' or run the command manually."
+                )
+            else:
+                detail = (
+                    f"{channel} is {link.summary}. Enable 'Bring interface up on "
+                    f"connect' in Settings or run the command manually."
+                )
             raise InterfaceDownError(
                 channel,
                 command=command,
-                reason="down" if not link.up else "not configured as requested",
-                detail=(
-                    f"{channel} is {link.summary}. Enable 'Bring interface up on "
-                    f"connect' in Settings or run the command manually."
+                reason=(
+                    "down" if not link.up
+                    else "not configured for CAN FD" if needs_fd_setup
+                    else "not configured as requested"
                 ),
+                detail=detail,
+                clear_listen_only=clear_listen_only,
             )
 
         ok, output, argv = bring_up(
@@ -279,7 +346,8 @@ class CANBusInstance:
             self.config.baudrate,
             dbitrate=getattr(self.config, 'dbitrate', 0) or None,
             fd=wanted_fd,
-            listen_only=bool(self.config.listen_only),
+            listen_only=wanted_listen_only,
+            clear_listen_only=clear_listen_only,
         )
         link = get_link(channel)
 
@@ -294,6 +362,7 @@ class CANBusInstance:
         print(f"[{self.config.name}] Interface configured: {channel} ({link.summary})")
         self.actual_bitrate = link.bitrate
         self.link_listen_only = link.listen_only
+        self.link_fd = bool(link.fd)
     
     def disconnect(self):
         """Disconnect from the CAN bus"""
@@ -340,11 +409,19 @@ class CANBusInstance:
                 msg_data = msg.data
             elif hasattr(msg, 'can_id'):
                 # Our CANMessage dataclass, convert to python-can Message
+                data = bytes(msg.data[:msg.dlc])
+                is_fd = bool(getattr(msg, 'is_fd', False) or len(data) > 8)
+                if is_fd:
+                    data = pad_fd_payload(data)
                 can_msg = can.Message(
                     arbitration_id=msg.can_id,
-                    data=msg.data[:msg.dlc],
+                    data=data,
                     is_extended_id=msg.is_extended,
-                    is_remote_frame=msg.is_rtr
+                    is_remote_frame=msg.is_rtr,
+                    # Received FD frames (up to 64 bytes) are forwarded as FD;
+                    # Classical CAN cannot carry more than 8 bytes.
+                    is_fd=is_fd,
+                    bitrate_switch=bool(getattr(msg, 'bitrate_switch', False)) and is_fd,
                 )
                 msg_id = msg.can_id
                 msg_data = msg.data
@@ -353,7 +430,7 @@ class CANBusInstance:
                 return False
             
             if self.bus:
-                self.bus.send(can_msg)
+                self.bus.send(can_msg, timeout=SEND_TIMEOUT_S)
                 return True
             else:
                 # Simulation mode (no print needed, logger handles it)
@@ -379,6 +456,8 @@ class CANBusInstance:
                             data=bytes(message.data),
                             is_extended=message.is_extended_id,
                             is_rtr=message.is_remote_frame,
+                            is_fd=bool(getattr(message, 'is_fd', False)),
+                            bitrate_switch=bool(getattr(message, 'bitrate_switch', False)),
                             channel=self.config.channel if isinstance(self.config.channel, int) else 1,
                             source=self.config.name  # Mark source bus
                         )
@@ -803,6 +882,8 @@ class CANBusManager:
                     channel=forwarded_msg.channel,
                     is_extended=forwarded_msg.is_extended,
                     is_rtr=forwarded_msg.is_rtr,
+                    is_fd=getattr(forwarded_msg, 'is_fd', False),
+                    bitrate_switch=getattr(forwarded_msg, 'bitrate_switch', False),
                     source=forwarded_msg.source,
                     gateway_processed=True  # Mark as processed
                 )

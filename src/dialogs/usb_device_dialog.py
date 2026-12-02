@@ -13,11 +13,17 @@ from ..usb_device_monitor import USBDeviceInfo
 
 
 class USBDeviceSelectionDialog(QDialog):
-    """Dialog for USB/Serial device selection"""
+    """Dialog for USB/Serial device selection
+
+    ``devices`` overrides the monitor-provided list. Settings uses it on Linux
+    to show SocketCAN interfaces (and real USB-serial adapters) instead of the
+    motherboard's ttyS ports.
+    """
     
-    def __init__(self, parent=None, usb_monitor=None):
+    def __init__(self, parent=None, usb_monitor=None, devices=None):
         super().__init__(parent)
         self.usb_monitor = usb_monitor
+        self._provided_devices = list(devices) if devices is not None else None
         self.selected_device = None
         self.init_ui()
         self.refresh_devices()
@@ -81,13 +87,15 @@ class USBDeviceSelectionDialog(QDialog):
     def refresh_devices(self):
         """Atualiza a lista de dispositivos"""
         self.devices_table.setRowCount(0)
-        
-        if not self.usb_monitor:
-            self.status_label.setText(t('msg_usb_monitor_not_available'))
-            return
-        
-        # Get available devices
-        devices = self.usb_monitor.get_available_devices()
+
+        if self._provided_devices is not None:
+            devices = list(self._provided_devices)
+        else:
+            if not self.usb_monitor:
+                self.status_label.setText(t('msg_usb_monitor_not_available'))
+                return
+            # Get available devices
+            devices = self.usb_monitor.get_available_devices()
         
         if not devices:
             self.status_label.setText(t('msg_no_usb_devices_found'))

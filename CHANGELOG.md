@@ -10,10 +10,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **gs_usb / candleLight backend** (`candle`, via `python-can-candle`): adapters running candleLight, CANnectivity or CANable 2.x firmware are now usable without a kernel driver on macOS (Windows is not packaged yet). *Scan Devices* lists every channel as `<serial>:<index>`, and the bus is opened with the selected bitrate, listen-only flag and optional CAN FD data bitrate
+- **CAN FD transmit**: FD checkbox, 64-byte hex payload field and BRS option in the transmit panel; FD flag and BRS survive add/edit, the transmit list save/load round-trip, playback and gateway forwarding. Payloads are padded to legal CAN FD lengths
+- **CAN FD frames in the message model** (`is_fd`, `bitrate_switch`), preserved in JSON and CSV logs and restored when loading (legacy files default to Classical CAN)
+- **Multi-channel gs_usb sessions**: both channels of a dual adapter can be connected at once (e.g. CAN1/CAN2 or a gateway between them). One CandleBus is opened per USB device and incoming frames are dispatched per channel; TX echoes are filtered so they are not displayed or forwarded as RX
+- **CAN FD controls per bus** in Settings (FD + driver-aware data bitrate presets), honored by the candle and SocketCAN backends
+- **FD/BRS columns** in Monitor and Tracer, so FD frames are identifiable even when the payload is ≤ 8 bytes or BRS is off (DLC alone was not enough)
+- **`tools/general/stress_candle.py`**: loopback stress tool for gs_usb adapters (classical/FD, BRS, 64-byte payloads, configurable bitrates) with lost/corrupted/throughput reporting
+- **Loaded traces fill the playback buffer** even when live recording is not active, and large logs are inserted in one batch; *Load Tracer Log* now enables Play without requiring a prior recording session and also feeds Monitor mode, so switching views after a load shows the same frames instead of an empty table
 
 ### Changed
+- JSON receive logs are written with **one message per line** (the file is still a single valid JSON document); fully-indented logs saved by older versions continue to load unchanged
+- **Backward compatible logs**: JSON without `is_fd`/`bitrate_switch`, CSV without the FD/BRS columns, and transmit lists without those fields load as Classical CAN instead of failing
+- **SocketCAN follows the kernel link**: when the interface is already configured for CAN FD but the bus is not ticked as CAN FD, the socket is opened in FD mode (with a notice) instead of silently dropping every FD frame the kernel delivers. Ticking CAN FD on a classical link upgrades it on bring-up (or offers the `ip link ... dbitrate ... fd on` command when bring-up is off)
+- *Scan Devices* no longer offers gs_usb/libusb channels on Linux, where the `gs_usb` kernel driver already exposes them as `canN` and libusb cannot open the claimed device
+- Settings no longer drop `fd`, `dbitrate` or a manually chosen interface when saving the CAN bus list
+- Settings shows the detected driver per bus (SocketCAN, SLCAN or gs_usb/candle) and disables the fields that do not apply: COM Baudrate/RTS HS outside SLCAN, link bring-up outside SocketCAN, and CAN FD on SLCAN
+- With **CAN FD** ticked, the classic bitrate field is labelled **Nominal bitrate** (it is the arbitration rate); the label returns to **Baudrate** for classical CAN
+- CAN FD data-bitrate presets are now **driver-aware**: SocketCAN (Linux) offers **1/2/4/5/8 Mbit/s** (2 Mbit/s was validated on the gs_usb Linux path with 20,000 frames, 0 errors), while the native gs_usb/candle backend keeps **1/4/5/8 Mbit/s** because 2 Mbit/s produced bit errors and rebooted the validated CANable 2.5 (FW 38.3.4) on macOS. Existing candle configs that already contain 2 Mbit/s are preserved with a warning tooltip
+- Playback stops itself after 5 consecutive send failures (bus-off, missing ACK, Listen Only peer) instead of blocking on every frame, and is stopped automatically on disconnect; the per-send timeout is 0.2 s instead of python-can's 1 s default
+- **Linux hardware validation**: CAN FD over SocketCAN was validated on a dual-channel gs_usb adapter (20,000 frames at 1 Mbit/s nominal / 5 Mbit/s data with 0 lost and 0 corrupted, plus 2 Mbit/s); the run also found the interface-discovery issues listed under **Fixed**
+- The headless suite grew from 125 to **209 tests**, covering the gs_usb session layer, FD link handling, transmit-list round-trips and per-platform device listing
+- `README` now has a dedicated **CAN FD** section and a **tested and recommended boards** table (can-module USBCANFD DUAL, USBtin, Arduino + MCP2515, CANable, ESP32, other SLCAN adapters and Linux SBCs)
 
 ### Fixed
+- FD payloads longer than 8 bytes are sent as FD frames instead of failing or being truncated
+- Incoming frames longer than 8 bytes are forwarded by the gateway as FD frames
+- Loading a transmit list made only of classical CAN messages raised `UnboundLocalError`; in mixed lists every classical row inherited the previous FD row's DLC. Classical rows now keep their saved DLC and only FD rows derive it from the payload
+- Diff highlighting no longer wraps bold (changed) bytes into a second line and spills into the next row; the Data column is painted on one line and elided, with the full payload in the tooltip
+- **vcan support on Linux**: interface discovery no longer runs `ip link show type can` (which hides vcan links), and bringing a vcan link up uses a plain `ip link set dev vcanN up` instead of the invalid `type can bitrate …` form
+- **SocketCAN control modes**: `ctrlmode` values are compared case-insensitively, so real iproute2 output (`LISTEN-ONLY`, `FD`) is detected instead of silently reported as disabled
+- **Stale listen-only link on bring-up**: the kernel keeps `ctrlmode` across bitrate changes, so a link left in listen-only kept discarding TX even when the config asked for normal mode. Bring-up now appends `listen-only off` in that case, and the suggested command/dialog carries the same flag
+- **CAN FD bring-up on SocketCAN**: a link already up as Classical CAN is now upgraded to FD when *Bring interface up on connect* is enabled; without it the setup dialog offers the `dbitrate … fd on` command. Previously the check failed before any reconfiguration was attempted
+- **RX → transmit copy keeps FD/BRS**: adding a received frame to the transmit list now reads the FD and BRS columns instead of guessing from the DLC, so an 8-byte FD frame (or BRS on a short payload) is copied correctly and the FD payload is padded to a legal length
+- **Monitor mode keeps the FD/BRS ticks after a repopulation** (Tracer → Monitor switch, filter reload or split-screen restore): the rebuilt rows only filled the first nine columns, so FD frames lost their ✓ marks. Rows now carry the flags of the frame that created them, and Monitor groups by **ID + interface + frame format** (Classical CAN, FD without BRS, FD with BRS). A CAN ID sent in more than one format gets one row per format, sorted Classical → FD → FD+BRS, with the counter and period tracked per row instead of flipping to whichever frame arrived last
+- **Split-screen no longer empties the Monitor panes**: enabling it (or returning from Tracer) ignored the messages already received, so both tables came up blank and the window looked frozen. Each pane is now rebuilt from the received frames for its channel, with counters and FD/BRS preserved
+- **Playback UI updates are marshalled to the GUI thread and throttled** (20 Hz): the worker used to touch the table, scroll it and repaint the progress label on every frame, which emitted `QBasicTimer` warnings and locked the interface on long traces, especially with split-screen. Tracer → Monitor with split-screen active also stops repopulating the same messages twice
+- **Linux interface discovery no longer lists lo/ethernet/wifi as CAN**: real `ip -j -d link show` omits `linkinfo` for those links, and the parser accepted a missing `info_kind`. It now falls back to `link_type == "can"`, so *Scan Devices* offers only `canN`/`vcanN`
+- **Scan Devices on Linux shows the CAN interfaces in the selection dialog**: the modal used to list motherboard `ttyS*` ports while `can0`/`can1` were only added to the combo behind it. It now lists the SocketCAN interfaces (with the USB adapter model/serial in the description) plus real USB-serial SLCAN adapters, and hides the motherboard serial ports
 
 ---
 

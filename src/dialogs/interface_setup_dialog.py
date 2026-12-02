@@ -109,6 +109,7 @@ class InterfaceSetupDialog(QDialog):
                 dbitrate=request.get('dbitrate') or None,
                 fd=bool(request.get('fd')),
                 listen_only=bool(request.get('listen_only')),
+                clear_listen_only=bool(request.get('clear_listen_only')),
             )
             if not ok:
                 request['detail'] = output or t('iface_setup_failed', channel=request['channel'],

@@ -14,6 +14,7 @@ A comprehensive CAN bus analyzer with SLCAN support, protocol decoders, and real
 - [Supported Operating Systems](#supported-operating-systems)
 - [Requirements](#requirements)
 - [Features](#features)
+- [CAN FD](#can-fd)
 - [Protocol Decoders](#protocol-decoders)
 - [Project Structure](#project-structure)
 - [Hardware Support](#hardware-support)
@@ -76,6 +77,12 @@ python can_analyzer.py
 | ![Multi-Channel Tracer](docs/images/image17.png) | |
 | *Tracer Mode - Multiple Channels with Gateway Indicators* | |
 
+### Linux CAN FD (SocketCAN)
+| |
+|:---:|
+| ![Linux CAN FD with SocketCAN](docs/images/image18.png) |
+| *Linux + SocketCAN: split-screen Monitor with 64-byte CAN FD frames and the FD/BRS columns* |
+
 ### CAN Gateway (Message Routing & Modification)
 | | |
 |:---:|:---:|
@@ -118,14 +125,15 @@ python can_analyzer.py
 ### Core Features
 
 #### **Interface & Visualization**
-- **Monitor Mode**: Groups messages by (ID, Channel) with counter
+- **Monitor Mode**: Groups messages by (ID, Channel, frame format) with counter
 - **Tracer Mode**: Chronological list of all messages
 - **Multi-CAN Support**: Work with multiple CAN buses simultaneously
 - **Split-Screen Mode**: View messages from different channels side-by-side
+- **Device scan**: Lists SocketCAN interfaces, SLCAN ports and gs_usb/candle channels with the detected driver
 
 #### **Message Reception**
-- Reception panel columns: ID (frame counter), Count, Channel, PID (CAN ID), DLC, Data, Period, ASCII, Comment
-- **Monitor Mode**: Groups by (PID, Channel), updating Count and Period (ms between messages) in place
+- Reception panel columns: ID (frame counter), Count, Channel, PID (CAN ID), DLC, Data, Period, ASCII, Comment, FD, BRS
+- **Monitor Mode**: Groups by (PID, Channel, format), updating Count and Period (ms between messages) in place
 - **Tracer Mode**: Chronological list with timestamps
 - **High-rate safe display**: bounded per-tick updates, indexed monitor rows and a Tracer ring buffer (`max_tracer_rows`, default 20000) — the status bar counts every received frame and reports dropped ones if the RX queue saturates
 - **Protocol Decoders**: Automatic decoding of FTCAN 2.0, OBD-II, and VAG BAP messages
@@ -134,10 +142,18 @@ python can_analyzer.py
 - Complete CAN message configuration
 - Support for 11 and 29-bit IDs
 - RTR (Remote Transmission Request)
+- CAN FD frames up to 64 bytes, with optional BRS
 - Configurable transmission period
 - TX Mode: off, on, trigger
 - Trigger ID and Trigger Data for conditional transmission
 - Delete key support: select TX row(s) and press `Delete`/`Backspace` (macOS)
+
+#### **CAN FD**
+- Up to **64-byte payloads**, **BRS** and legal-length zero padding on the `gs_usb`/candle backend (macOS) and SocketCAN (Linux)
+- **FD** and **BRS** columns in Monitor and Tracer; Monitor keeps Classical, FD and FD+BRS rows apart
+- FD flags survive the transmit list, JSON/CSV logs, playback, gateway forwarding and load/save
+- Per-bus **CAN FD** and **data bitrate** in Settings; on SocketCAN the kernel link state is authoritative
+- Classical CAN continues to work on the same application and on an FD-configured bus
 
 #### **Advanced Features**
 - **Bit Field Viewer**: Detailed bit-by-bit visualization
@@ -147,6 +163,34 @@ python can_analyzer.py
 - **Playback**: Reproduce recorded traces
 - **CAN Gateway**: Bridge and filter messages between buses
 - **Protocol Decoders**: FTCAN 2.0, OBD-II, and VAG BAP support
+
+---
+
+## CAN FD
+
+CAN FD is supported end to end on the `gs_usb`/candle backend (macOS) and on
+SocketCAN (Linux). Classical CAN 2.0B keeps working unchanged, including on
+the same FD-configured bus.
+
+| Capability | Detail |
+|---|---|
+| Frames | Up to 64 bytes, zero-padded to legal CAN FD lengths (e.g. 9 → 12) |
+| Bit rate switch | Optional **BRS** per frame; the data phase uses the configured data bitrate |
+| Transmit | **FD** checkbox, 64-byte hex payload and **BRS** in the transmit panel; saved with the transmit list |
+| Receive | **FD** and **BRS** columns in Monitor and Tracer; Monitor groups by ID + interface + frame format |
+| Logs & replay | `is_fd` / `bitrate_switch` preserved in JSON/CSV, playback, gateway and load/save |
+| Backends | `gs_usb`/candle on macOS, SocketCAN on Linux; SLCAN FD is not wired yet |
+| Data bitrates | 1/2/4/5/8 Mbit/s on SocketCAN, 1/4/5/8 on candle |
+
+Enable it per bus in **Settings → CAN bus**: tick **CAN FD** and pick the
+**Data bitrate**. On SocketCAN the app configures the link with
+`dbitrate … fd on` (or shows the command), and if the kernel link is already
+FD it opens the socket in FD mode even when the checkbox is off, so FD frames
+are never silently dropped.
+
+Validated on the [can-module USBCANFD DUAL](https://can-module.com/): 20,000
+64-byte FD frames with BRS per data rate, with no lost or corrupted frames —
+1/4/5/8 Mbit/s on macOS and 1/5 Mbit/s (plus 2 Mbit/s) on Linux SocketCAN.
 
 ---
 
@@ -305,6 +349,7 @@ can-bus-analyzer/
 │   ├── general/                # General CAN tools
 │   │   ├── README.md           # Documentation for general tools
 │   │   ├── send_can_message.py # Send CAN messages via command line
+│   │   ├── stress_candle.py    # gs_usb/CAN FD loopback stress test
 │   │   ├── baudrate_detect.py  # Auto-detect CAN baudrate
 │   │   └── obd2_poller.py      # OBD-II polling tool
 │   ├── arduino/                # Arduino examples and simulators
@@ -331,6 +376,8 @@ can-bus-analyzer/
 │   ├── utils.py                # Helpers (formatting, filtering)
 │   ├── can_interface.py        # CAN bus connection and message send/receive
 │   ├── can_bus_manager.py      # Multi-CAN bus management
+│   ├── candle_backend.py       # gs_usb / candleLight channel discovery
+│   ├── candle_session.py       # Shared CandleBus + per-channel multiplexing
 │   ├── config_manager.py       # Configuration file management
 │   ├── protocol_decoder.py     # Protocol decoder base class
 │   ├── theme.py                # UI theme management
@@ -373,9 +420,42 @@ can-bus-analyzer/
 ### Supported CAN Adapters
 
 - USB-CAN adapters (via python-can SLCAN)
+- gs_usb / candleLight adapters (candleLight, CANnectivity, CANable 2.x) via
+  `python-can-candle` — no kernel driver needed on macOS
 - Serial CAN adapters (via pyserial)
 - SocketCAN (Linux)
 - Virtual CAN (vcan) for testing
+
+### Tested and recommended boards
+
+Boards used with the application. **Validated** means it was tested here on
+real hardware; **Supported** means it uses a backend the app speaks (SLCAN,
+`gs_usb`/candle or SocketCAN) but has not been through our validation runs.
+
+| Board | Connection | CAN FD | Status |
+|-------|------------|:------:|--------|
+| **can-module USBCANFD DUAL** (STM32G473) — [can-module.com](https://can-module.com/) | `gs_usb`/candle on macOS, SocketCAN on Linux | ✅ up to 8 Mbit/s with BRS | **Validated** (macOS + Linux) |
+| **USBtin** — [fischl.de/usbtin](https://www.fischl.de/usbtin/) | SLCAN over USB CDC | — | **Validated** |
+| **Arduino + MCP2515** | SLCAN, sketch in [`tools/arduino`](tools/arduino/README.md) | — | **Validated** |
+| **CANable 1.x / 2.x** | `gs_usb`/candle or SLCAN firmware | 2.x with candleLight 2.5 | Supported |
+| **can-module USBCAN ISO / USBCANFD SOLO** | `gs_usb`/candle or SLCAN | SOLO only | Supported |
+| **ESP32** (TWAI or MCP2515) | SLCAN firmware over USB serial | — | Supported |
+| **LAWICEL CANUSB** and other SLCAN adapters | SLCAN over USB serial | — | Supported |
+| **Raspberry Pi / Linux SBC** (MCP2515, SPI or native CAN) | SocketCAN (`canN`) | Depends on the controller | Supported |
+| **`vcan`** | SocketCAN virtual interface | — | Testing only |
+
+The **USBCANFD DUAL** was donated by
+[can-module.com](https://can-module.com/) for the gs_usb / CAN FD work (listed
+at US$25 at the time of writing) and is the board behind the macOS and Linux
+validation: dual channel, 64-byte FD frames with BRS, 20,000 frames per data
+rate with **0 lost and 0 corrupted**. It ships with candleLight 2.5 /
+CANnectivity FD / SLCAN 2.5 firmware, so it appears as `canN` on Linux and as
+`<serial>:<index>` on macOS. See the gs_usb section below for setup and the
+2 Mbit/s firmware caveat. Thanks to the can-module team for the hardware.
+
+Other boards speaking the same protocols work the same way. If you have a
+board that is not listed, open an issue with the VID:PID and firmware and we
+will add it once it is confirmed.
 
 ### USB / Serial Device Detection (Cross-Platform)
 
@@ -392,6 +472,46 @@ The application includes **automatic device detection** on all supported OSes:
 |---------|------------------------------|-----------|
 | **macOS**  | `/dev/cu.usbserial*`, `/dev/cu.usbmodem*` | — |
 | **Linux**  | `/dev/ttyUSB0`, `/dev/ttyACM0`           | `can0`, `vcan0` |
+
+### gs_usb / candleLight adapters (macOS)
+
+Adapters running candleLight, CANnectivity or CANable 2.x firmware speak the
+`gs_usb` protocol. On Linux the kernel driver exposes them as `canN`; on macOS
+there is no such driver (and Windows is not packaged yet), so the app talks to
+the adapter directly through python-can's `candle` backend
+(`python-can-candle`, installed with the requirements).
+
+Press **Scan Devices** and each channel appears as `<serial>:<index>` (for
+example `ABC123:0`). Select it, set the **Nominal bitrate** (shown as
+**Baudrate** for classical CAN), and **Connect**. No serial port is created, so
+the adapter does not show up under `/dev/cu.*`. The Settings dialog shows the
+detected driver under the device (`gs_usb / candleLight`) and disables the
+serial-only fields (COM Baudrate, RTS HS).
+
+On Linux these adapters are listed only as their SocketCAN interface (`canN`):
+the kernel driver claims the USB device, so the direct USB path cannot open it.
+*macOS* is the platform where the app talks to the adapter directly; Windows is
+not packaged yet.
+
+CAN FD is enabled per bus with **CAN FD** plus a **Data bitrate**. The presets
+are driver-aware: SocketCAN offers **1/2/4/5/8 Mbit/s**, while the native
+gs_usb/candle backend keeps **1/4/5/8 Mbit/s**. This setting is honored by the
+candle and SocketCAN backends; SLCAN FD still needs a `BitTimingFd` and is not
+wired yet. In the transmit panel, tick **FD** and type the payload in the hex
+field (up to 64 bytes); **BRS** enables the data-phase bitrate switch. Payloads
+are zero-padded to the next legal CAN FD length (e.g. 9 bytes → 12). Monitor
+and Tracer show separate **FD** and **BRS** columns, so an FD frame is
+identifiable even with 8 bytes or without BRS.
+
+Both channels of a dual adapter can be used at the same time (for example
+CAN1 on channel 0 and CAN2 on channel 1, or a gateway between them): the app
+opens the USB device once and multiplexes the channels internally.
+
+On the CANable 2.5 firmware used for validation with the **candle backend on
+macOS**, 1, 4, 5 and 8 Mbit/s data phases ran clean. **2 Mbit/s produced bit
+errors and rebooted the adapter** (FW 38.3.4), so candle keeps 1/4/5/8. On
+**Linux the kernel owns the FD timing** and 2 Mbit/s completed 20,000 frames
+with 0 lost and 0 errors, so SocketCAN offers 1/2/4/5/8.
 
 ### SocketCAN on Linux (interface state)
 
@@ -416,12 +536,22 @@ On Linux the app therefore:
 - reports the bitrate the kernel is really using in the status bar
   (`500k→1000k` when they differ).
 
-CAN FD (for adapters running candleLight/CANnectivity firmware) is configured
-on the link, and is not supported by the app yet:
+CAN FD on SocketCAN is configured on the link:
 
 ```bash
 sudo ip link set dev can0 up type can bitrate 500000 dbitrate 5000000 fd on
 ```
+
+With **CAN FD** enabled, the app includes `dbitrate ... fd on` when it brings
+the interface up (or shows that command), and opens the socket in FD mode.
+Received FD frames (up to 64 bytes) are displayed by the monitor and tracer,
+and the transmit panel can send 64-byte FD frames with optional BRS.
+
+The kernel link is authoritative for FD: if `can0` is already configured as FD
+but **CAN FD** is not ticked for that bus, the app still opens the socket in FD
+mode so FD frames are not silently dropped (it logs a notice). Ticking **CAN FD**
+on a classical link is either fixed on bring-up (when **Bring interface up on
+connect** is enabled) or reported as an error with the command that would fix it.
 
 ### Connection Settings
 
@@ -429,8 +559,8 @@ Configure in **Settings** dialog (Ctrl+,):
 
 **Device Configuration:**
 - **CAN Device**: Select your adapter (e.g., `/dev/tty.usbserial`, `can0`)
-- **COM Baudrate**: Serial communication speed (default: 115200 bps)
-- **CAN Baudrate**: CAN bus speed (125K, 250K, 500K, 1M)
+- **COM Baudrate**: Serial communication speed (default: 115200 bps). SLCAN only; disabled for SocketCAN and gs_usb/candle
+- **CAN Baudrate**: CAN bus speed (125K, 250K, 500K, 1M). With **CAN FD** ticked the label becomes **Nominal bitrate**, and the FD **Data bitrate** is configured separately (driver-aware presets: 1/2/4/5/8 Mbit/s on SocketCAN, 1/4/5/8 on the native candle backend)
 
 **Operating Modes:**
 - **Normal Mode**: Receive and Transmit messages
@@ -526,12 +656,13 @@ Work with multiple CAN buses simultaneously. Configure up to multiple CAN interf
 2. Navigate to **Multi-CAN Configuration** section
 3. For each CAN bus:
    - **Name**: Identifier for the bus (e.g., "CAN1", "CAN2", "Engine", "Body")
-   - **Device**: Physical device path (e.g., `/dev/ttyUSB0`, `can0`, `/dev/cu.usbserial-1`)
-   - **Baudrate**: CAN bus speed (125k, 250k, 500k, 1000k, or custom). On SocketCAN this is set by the kernel: the app reads the real value back and shows it in the status bar
-   - **Listen Only**: Enable for passive monitoring (no ACK, no transmission)
+   - **Device**: Physical device path (e.g., `/dev/ttyUSB0`, `can0`, `/dev/cu.usbserial-1`, or a gs_usb channel such as `ABC123:0`)
+   - **Baudrate / Nominal bitrate**: CAN bus speed (125k, 250k, 500k, 1000k, or custom). The label changes to **Nominal bitrate** when **CAN FD** is ticked. On SocketCAN this is set by the kernel: the app reads the real value back and shows it in the status bar
+   - **CAN FD + Data bitrate**: FD frames with up to 64 bytes and optional BRS; the data phase uses driver-aware presets (1/2/4/5/8 Mbit/s on SocketCAN, 1/4/5/8 on candle)
+   - **Listen Only**: Enable for passive monitoring (no ACK, no transmission). For a two-channel loopback with no other node, leave **both** channels in Normal mode — Listen Only does not ACK and the transmitter will go bus-off
    - **Bring interface up on connect**: (SocketCAN, opt-in) configure and bring the link up with `pkexec` when connecting
-   - **COM Baudrate**: Serial port speed for SLCAN adapters (115200, 230400, etc.)
-   - **RTS HS**: Hardware handshake for serial adapters
+   - **COM Baudrate**: Serial port speed for SLCAN adapters (115200, 230400, etc.); disabled automatically for SocketCAN and gs_usb/candle
+   - **RTS HS**: Hardware handshake for serial adapters; disabled automatically for non-serial interfaces
 4. Click **Add CAN** to add more buses
 5. Use **Scan Devices** to auto-detect available devices
 6. Click **OK** to save
@@ -598,7 +729,7 @@ Tips for day-to-day use and common workflows.
 
 ### Saving and Loading
 
-- **Receive:** Save/Load Monitor or Tracer log (JSON, CSV, or trace format) from the File menu or toolbar.
+- **Receive:** Save/Load Monitor or Tracer log (JSON, CSV, or trace format) from the File menu or toolbar. JSON and CSV preserve the CAN FD/BRS flags; the ASC-like trace export is classical-only. JSON logs are written with one message per line (still a single valid JSON document), which keeps diffs/grep readable; fully-indented logs saved by older versions still load unchanged
 - **Transmit:** Save/Load the transmit list (JSON) to reuse message sets.
 - **Default folders:** Open/save dialogs start in per-feature subfolders under `~/CAN Analyzer/saves/` (or under your custom **Save Directory** in Settings). See [Configuration](#configuration).
 - **Settings** (including multi-CAN, theme, saves path, and startup options) are stored in `config.json` and persist between runs.
@@ -711,6 +842,7 @@ On **macOS**, the modifier is shown and works as **Command (⌘)**. Shortcuts ar
 | [docs/BUILD.md](docs/BUILD.md) | Packaging and standalone build (py2app, PyInstaller, icons) |
 | [docs/GATEWAY.md](docs/GATEWAY.md) | **CAN Gateway** — Complete documentation: bidirectional routes, blocking, modification, loop prevention |
 | [docs/INTERNATIONALIZATION.md](docs/INTERNATIONALIZATION.md) | Internationalization (i18n): adding and editing translations |
+| [docs/MONITOR_AND_PLAYBACK.md](docs/MONITOR_AND_PLAYBACK.md) | **Monitor & Tracer** — FD/BRS columns, Monitor grouping, split-screen, playback, 20k test trace |
 | [docs/RELEASE_MANUAL.md](docs/RELEASE_MANUAL.md) | How to create a release manually on GitHub |
 | [docs/TESTING.md](docs/TESTING.md) | Test suite: headless Qt, virtual CAN, scaling guards, load benchmark |
 | [docs/TOOLS.md](docs/TOOLS.md) | Overview of tools and scripts in the repository |
@@ -917,9 +1049,9 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 
 ## Project Status
 
-**Version**: 1.2.5  
-**Status**: Stable  
-**Last Updated**: February 2026
+**Version**: 1.3.0  
+**Status**: In development (latest release: 1.2.5)  
+**Last Updated**: December 2026
 
 ### Implemented Features
 - Monitor & Tracer modes
@@ -937,6 +1069,10 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 - Per-channel filters and improved terminology (Channel/Device)
 - CAN Gateway (bridge and filter between buses)
 - Split-Screen Monitor (dual channel view)
+- **CAN FD** (64-byte frames, BRS) on `gs_usb`/candle (macOS) and SocketCAN (Linux)
+- **gs_usb / candleLight backend** on macOS (no kernel driver)
+- **SocketCAN interface discovery and optional link bring-up** (including FD)
+- **High-rate UI** (bounded updates, Monitor index, Tracer ring buffer)
 - **FTCAN 2.0 Protocol Decoder** (FuelTech devices)
 - **OBD-II Protocol Decoder** (universal automotive diagnostics)
 - **Protocol Decoder Manager** (enable/disable, statistics)
@@ -944,6 +1080,11 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 - **OBD-II Monitor** (interactive diagnostics UI)
 
 ### Recently Added / Updated
+- **CAN FD** (v1.3.0): 64-byte frames, BRS and legal-length padding on the `gs_usb`/candle backend (macOS) and SocketCAN (Linux); FD/BRS columns, transmit panel, JSON/CSV logs, playback and gateway
+- **gs_usb / candleLight backend** (v1.3.0): direct USB support on macOS with one session per adapter, both channels at once and TX-echo filtering
+- **Linux SocketCAN** (v1.3.0): discovery lists only `canN`/`vcanN` with the adapter model/serial, optional link bring-up through `pkexec` (including the classical → FD upgrade) and FD sockets that follow the kernel link
+- **Monitor & playback** (v1.3.0): grouping by ID + interface + frame format, split-screen rebuilt from received frames, playback UI throttled to 20 Hz
+- **Validation** (v1.3.0): 209 headless tests; Linux CAN FD validated with 20,000 frames per rate (0 lost) on the can-module USBCANFD DUAL
 - **FTCAN / WB-O2** (v1.2.1): Devices tab in FTCAN analyzer; special IDs for WB-O2 config/association; `tools/ftcan/wbo2_nano_config_tx.py` for scale presets over CAN
 - **Packaging docs** (v1.2.2): `docs/BUILD.md` documents local build, version bump, tag push, and CI release builds
 - **CAN Gateway Enhancements** (v1.2.5):
@@ -966,6 +1107,8 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 - DBC file support
 - Real-time plotting
 - Additional protocol decoders (J1939, CANopen)
+- Windows packaging for the gs_usb/candle backend
+- CAN FD over SLCAN
 
 ---
 
