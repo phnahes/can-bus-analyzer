@@ -86,8 +86,10 @@ def parse_link_list(payload: str) -> List[CanLink]:
 
     Only CAN links are kept: physical interfaces (``info_kind == "can"``) and
     virtual ones (``info_kind == "vcan"``, which ``show type can`` omits).
-    Tolerant on purpose: iproute2 versions differ in how ``ctrlmode`` and the
-    bit timing blocks are rendered, and some fixtures omit ``info_kind``.
+    Real ``ip -j -d link show`` output has no ``linkinfo`` for lo/ethernet/wifi,
+    so a missing ``info_kind`` alone is not enough: fall back to
+    ``link_type == "can"``. Tolerant on purpose: iproute2 versions differ in how
+    ``ctrlmode`` and the bit timing blocks are rendered.
     """
     if not payload or not payload.strip():
         return []
@@ -114,7 +116,14 @@ def parse_link_list(payload: str) -> List[CanLink]:
 
         linkinfo = entry.get("linkinfo") or {}
         info_kind = str(linkinfo.get("info_kind") or "").lower()
-        if info_kind and info_kind not in ("can", "vcan"):
+        link_type = str(entry.get("link_type") or "").lower()
+        # Real `ip -j -d link show` omits linkinfo for lo/ethernet/wifi. A
+        # missing info_kind is therefore not evidence of a CAN link; fall back
+        # to link_type, which is "can" for both canN and vcan interfaces.
+        if info_kind:
+            if info_kind not in ("can", "vcan"):
+                continue
+        elif link_type != "can":
             continue
         info_data = linkinfo.get("info_data") or {}
         ctrl = _ctrlmode_names(info_data)

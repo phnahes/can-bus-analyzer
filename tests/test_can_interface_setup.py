@@ -141,6 +141,44 @@ def test_parse_ignores_non_can_links():
     assert [link.name for link in cis.parse_link_list(payload)] == ["vcan0"]
 
 
+def test_parse_ignores_real_links_without_linkinfo():
+    """Real `ip -j -d link show` omits linkinfo for lo/ethernet/wifi.
+
+    Missing info_kind used to let every non-CAN link through, so Scan Devices
+    offered lo/enp1s0/wlo1 as if they were CAN interfaces.
+    """
+    payload = json.dumps(
+        [
+            {"ifname": "lo", "link_type": "loopback", "flags": [], "operstate": "UNKNOWN"},
+            {"ifname": "eth0", "link_type": "ether", "flags": ["UP"], "operstate": "UP"},
+            {"ifname": "wlan0", "link_type": "ether", "flags": [], "operstate": "UP"},
+            {
+                "ifname": "can0",
+                "link_type": "can",
+                "flags": ["NOARP"],
+                "operstate": "UP",
+                "linkinfo": {"info_kind": "can", "info_data": {"bittiming": {"bitrate": 1000000}}},
+            },
+            {
+                "ifname": "vcan0",
+                "link_type": "can",
+                "flags": ["NOARP"],
+                "operstate": "UNKNOWN",
+                "linkinfo": {"info_kind": "vcan"},
+            },
+        ]
+    )
+
+    assert [link.name for link in cis.parse_link_list(payload)] == ["can0", "vcan0"]
+
+
+def test_parse_accepts_can_link_without_linkinfo():
+    """Older iproute output may omit info_kind but still mark link_type=can."""
+    payload = json.dumps([{"ifname": "can9", "link_type": "can", "flags": []}])
+
+    assert [link.name for link in cis.parse_link_list(payload)] == ["can9"]
+
+
 @pytest.mark.parametrize("payload", ["", "   ", "not json", "{}x", "[1,2]"])
 def test_parse_tolerates_garbage(payload):
     assert cis.parse_link_list(payload) == []
