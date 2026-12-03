@@ -156,13 +156,15 @@ def _bump_readme(version: str) -> None:
     if n_ver != 1:
         raise SystemExit(f"Expected 1 Version field occurrence in {README}, got {n_ver}")
 
-    # Optional: "CAN Gateway Enhancements (v1.1.0)" in Recently Added section.
-    gw_pat = re.compile(r"(\*\*CAN Gateway Enhancements\*\*\s*\(v)(\d+\.\d+\.\d+)(\)\s*:)")
-    content, n_gw = gw_pat.subn(rf"\g<1>{version}\g<3>", content, count=1)
-    # Do not hard fail if section changes; just keep best-effort.
-    _ = n_gw
+    # Historical entries (e.g. "**CAN Gateway Enhancements** (v1.2.5)") must
+    # keep the version they shipped in. Only the markers above are release
+    # managed; the "Latest Release" highlights are written by hand.
 
     _write_text(README, content)
+    print(
+        "  [readme] Version markers updated; review the 'Latest Release' "
+        "highlights by hand."
+    )
 
 
 def main(argv: list[str]) -> int:

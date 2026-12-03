@@ -428,21 +428,22 @@ can-bus-analyzer/
 
 ### Tested and recommended boards
 
-Boards used with the application. **Validated** means it was tested here on
-real hardware; **Supported** means it uses a backend the app speaks (SLCAN,
-`gs_usb`/candle or SocketCAN) but has not been through our validation runs.
+A reference list of commercial adapters that work with the application, with
+the connection each one uses. The USBCANFD DUAL, USBtin and the Arduino +
+MCP2515 sketch were validated here on real hardware; the others use a backend
+the app speaks (SLCAN, `gs_usb`/candle or SocketCAN). Boards not listed here
+work the same way; for software-only testing, use a virtual CAN interface
+(`vcan`).
 
-| Board | Connection | CAN FD | Status |
-|-------|------------|:------:|--------|
-| **can-module USBCANFD DUAL** (STM32G473) — [can-module.com](https://can-module.com/) | `gs_usb`/candle on macOS, SocketCAN on Linux | ✅ up to 8 Mbit/s with BRS | **Validated** (macOS + Linux) |
-| **USBtin** — [fischl.de/usbtin](https://www.fischl.de/usbtin/) | SLCAN over USB CDC | — | **Validated** |
-| **Arduino + MCP2515** | SLCAN, sketch in [`tools/arduino`](tools/arduino/README.md) | — | **Validated** |
-| **CANable 1.x / 2.x** | `gs_usb`/candle or SLCAN firmware | 2.x with candleLight 2.5 | Supported |
-| **can-module USBCAN ISO / USBCANFD SOLO** | `gs_usb`/candle or SLCAN | SOLO only | Supported |
-| **ESP32** (TWAI or MCP2515) | SLCAN firmware over USB serial | — | Supported |
-| **LAWICEL CANUSB** and other SLCAN adapters | SLCAN over USB serial | — | Supported |
-| **Raspberry Pi / Linux SBC** (MCP2515, SPI or native CAN) | SocketCAN (`canN`) | Depends on the controller | Supported |
-| **`vcan`** | SocketCAN virtual interface | — | Testing only |
+| Adapter | Connection | CAN FD |
+|---------|------------|:------:|
+| **can-module USBCANFD DUAL** (STM32G473) — [can-module.com](https://can-module.com/) | `gs_usb`/candle on macOS, SocketCAN on Linux | ✅ up to 8 Mbit/s with BRS |
+| **USBtin** — [fischl.de/usbtin](https://www.fischl.de/usbtin/) | SLCAN over USB CDC | — |
+| **CANable 1.x / 2.x** — [canable.io](https://canable.io/) | `gs_usb`/candle or SLCAN firmware | 2.x with candleLight 2.5 |
+| **LAWICEL CANUSB** — [canusb.com](https://www.canusb.com/) | SLCAN over USB serial | — |
+| **Arduino + MCP2515** | SLCAN, sketch in [`tools/arduino`](tools/arduino/README.md) | — |
+| **Raspberry Pi / Linux SBC** (MCP2515, SPI or native CAN) | SocketCAN (`canN`) | Depends on the controller |
+| **Other commercial SLCAN / `gs_usb` adapters** | SLCAN over USB serial or `gs_usb`/candle | Depends on the firmware |
 
 The **USBCANFD DUAL** was donated by
 [can-module.com](https://can-module.com/) for the gs_usb / CAN FD work (listed
@@ -454,8 +455,8 @@ CANnectivity FD / SLCAN 2.5 firmware, so it appears as `canN` on Linux and as
 2 Mbit/s firmware caveat. Thanks to the can-module team for the hardware.
 
 Other boards speaking the same protocols work the same way. If you have a
-board that is not listed, open an issue with the VID:PID and firmware and we
-will add it once it is confirmed.
+commercial adapter that is not listed, open an issue with the VID:PID and
+firmware and we will add it once it is confirmed.
 
 ### USB / Serial Device Detection (Cross-Platform)
 
@@ -987,7 +988,17 @@ Contributions are welcome! Here's how you can help:
 
 See [CHANGELOG.md](CHANGELOG.md) for detailed version history and release notes.
 
-**Latest Release: v1.3.0** - UI performance, SocketCAN link setup and honest Listen Only
+**Latest Release: v1.3.0** - CAN FD, gs_usb/candleLight and Linux SocketCAN
+- **CAN FD end to end**: 64-byte frames, BRS and legal-length padding on the `gs_usb`/candle backend (macOS) and SocketCAN (Linux), plus FD/BRS columns, FD transmit, JSON/CSV logs, playback and gateway forwarding
+- **gs_usb / candleLight backend on macOS**: candleLight, CANnectivity and CANable 2.x firmware work without a kernel driver; *Scan Devices* lists channels as `<serial>:<index>`, both channels of a dual adapter can run at once, and TX echoes are filtered
+- **Linux SocketCAN**: discovery lists only `canN`/`vcanN` with the adapter model/serial, optional link bring-up through `pkexec` (including the classical → FD upgrade), and sockets that follow the kernel link instead of dropping FD frames
+- **Monitor & playback**: rows grouped by ID + interface + frame format, split-screen rebuilt from received frames, loaded traces feed the playback buffer, and playback UI updates throttled to 20 Hz
+- **Validation**: 209 headless tests; CAN FD over SocketCAN validated on the can-module USBCANFD DUAL with 20,000 frames per rate, 0 lost and 0 corrupted
+- **Fixed**: FD/BRS flags lost on copy, Monitor repopulation and transmit-list load; `vcan` discovery; stale listen-only links; split-screen freezing on long traces; CAN FD bring-up on an already-configured link
+
+**Previous Releases:**
+
+**v1.2.5** - UI performance, SocketCAN link setup and honest Listen Only
 - **No more UI stalls under high-rate traffic**: frames are drained in bounded per-tick batches, monitor rows are indexed, and the Tracer keeps a ring buffer of the newest rows (configurable, default 20000)
 - **Frame counter that keeps counting**: the Tracer ID column no longer stops at the ring-buffer limit, and the status bar counts every received frame
 - **SocketCAN interface discovery**: *Scan Devices* lists the real `can*`/`vcan*` interfaces with state and bitrates (`ip -j -d link show type can`)
@@ -996,8 +1007,6 @@ See [CHANGELOG.md](CHANGELOG.md) for detailed version history and release notes.
 - **Listen Only never fakes a send**: transmission is refused per bus and reported once, while the other interfaces of a multi-CAN setup keep sending
 - **Hardware-free test suite**: 125 headless tests (Qt offscreen, virtual buses, injected `ip`/`pkexec`), scaling guards, CI on Ubuntu + macOS, and a load benchmark (`tools/general/bench_ui_feed.py`)
 - **Fixed**: CSV log export/import and trace export, duplicate row numbers in the receive table, and split-screen columns drifting from the main table
-
-**Previous Releases:**
 
 **v1.2.4** - VAG UDS diagnostics
 - Read/clear DTCs (UDS `0x19`/`0x14`), ECU/module scan and VAG→SAE DTC mapping
@@ -1050,7 +1059,7 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 ## Project Status
 
 **Version**: 1.3.0  
-**Status**: In development (latest release: 1.2.5)  
+**Status**: In development (latest release: 1.3.0)  
 **Last Updated**: December 2026
 
 ### Implemented Features
@@ -1087,7 +1096,7 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 - **Validation** (v1.3.0): 209 headless tests; Linux CAN FD validated with 20,000 frames per rate (0 lost) on the can-module USBCANFD DUAL
 - **FTCAN / WB-O2** (v1.2.1): Devices tab in FTCAN analyzer; special IDs for WB-O2 config/association; `tools/ftcan/wbo2_nano_config_tx.py` for scale presets over CAN
 - **Packaging docs** (v1.2.2): `docs/BUILD.md` documents local build, version bump, tag push, and CI release builds
-- **CAN Gateway Enhancements** (v1.3.0):
+- **CAN Gateway Enhancements** (v1.2.5):
   - ✅ **Bidirectional Gateway** with automatic loop prevention
   - ✅ **Visual Indicators** (🚫 blocked, ➡️ forwarded, ✏️ modified, 🔄 loop prevented)
   - ✅ **Directional Rules** for blocking and modification
